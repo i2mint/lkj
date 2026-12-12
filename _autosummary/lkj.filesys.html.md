@@ -4,16 +4,17 @@ File system utils
 
 ### Functions
 
-| [`do_nothing`](#lkj.filesys.do_nothing)(\*args, \*\*kwargs)                  | Function that does nothing.                                                               |
-|--------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| [`enable_sourcing_from_file`](#lkj.filesys.enable_sourcing_from_file)([func, write_output]) | Decorator for functions enables the decorated function to source from a file.             |
-| [`get_app_data_dir`](#lkj.filesys.get_app_data_dir)([dirname, if_exists, ...])     | Returns the full path of a directory suitable for storing application-specific data.      |
-| [`get_watermarked_dir`](#lkj.filesys.get_watermarked_dir)(dirname[, watermark, ...])  | Get a watermarked directory.                                                              |
-| [`has_watermark`](#lkj.filesys.has_watermark)(dirpath[, watermark])             | Check if a directory has a watermark.                                                     |
-| [`rename_file`](#lkj.filesys.rename_file)(file, renamer_function, \*[, ...])  | This function takes a list of files and renames them using the provided renamer function. |
-| [`search_folder_fast`](#lkj.filesys.search_folder_fast)(search_term[, ...])          | Executes a fast, recursive search using ripgrep and processes the results.                |
-| `simple_jsonl_parser`(string)                                                                    |                                                                                           |
-| [`watermark_dir`](#lkj.filesys.watermark_dir)(dirpath[, watermark])             | Watermark.                                                                                |
+| [`do_nothing`](#lkj.filesys.do_nothing)(\*args, \*\*kwargs)                    | Function that does nothing.                                                                                                                                                          |
+|----------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [`enable_sourcing_from_file`](#lkj.filesys.enable_sourcing_from_file)([func, write_output])   | Decorator for functions enables the decorated function to source from a file.                                                                                                        |
+| [`get_app_data_dir`](#lkj.filesys.get_app_data_dir)([dirname, if_exists, ...])       | Returns the full path of a directory suitable for storing application-specific data.                                                                                                 |
+| [`get_watermarked_dir`](#lkj.filesys.get_watermarked_dir)(dirname[, watermark, ...])    | Get a watermarked directory.                                                                                                                                                         |
+| [`has_watermark`](#lkj.filesys.has_watermark)(dirpath[, watermark])               | Check if a directory has a watermark.                                                                                                                                                |
+| [`rename_file`](#lkj.filesys.rename_file)(file, renamer_function, \*[, ...])    | This function takes a list of files and renames them using the provided renamer function.                                                                                            |
+| [`replace_in_file`](#lkj.filesys.replace_in_file)(path, old, new, \*[, count, ...]) | Replace `old` by `new` in the text file at `path`, only if `old` occurs exactly `count` times (`count=None`: any number of times, at least once), and say what was done in one line. |
+| [`search_folder_fast`](#lkj.filesys.search_folder_fast)(search_term[, ...])            | Executes a fast, recursive search using ripgrep and processes the results.                                                                                                           |
+| `simple_jsonl_parser`(string)                                                                      |                                                                                                                                                                                      |
+| [`watermark_dir`](#lkj.filesys.watermark_dir)(dirpath[, watermark])               | Watermark.                                                                                                                                                                           |
 
 ### lkj.filesys.do_nothing(\*args, \*\*kwargs)
 
@@ -129,6 +130,47 @@ Check if a directory has a watermark.
 ### lkj.filesys.rename_file(file, renamer_function, , dry_run=True, verbose=True)
 
 This function takes a list of files and renames them using the provided renamer function.
+
+### lkj.filesys.replace_in_file(path, old, new, , count=1, encoding='utf-8', dry_run=False)
+
+Replace `old` by `new` in the text file at `path`, only if `old` occurs exactly `count`
+times (`count=None`: any number of times, at least once), and say what was done in one line.
+
+The guarded edit an agent otherwise writes by hand each time (read, check the count, replace, write
+back). Occurrences are counted as `str.replace` replaces them (left to right, never overlapping).
+The file is left untouched when the check fails, when the new text cannot be encoded, when `dry_run`
+is true, or when `old == new`. Otherwise it is written to a temporary file beside it, flushed to disk
+and renamed over it, keeping its line endings (`\r\n`, `\r`), its byte order mark (or its
+absence), its owner, group and permission bits, and its extended attributes (POSIX ACLs and labels,
+where the system lists them to the writer: Linux, and not `trusted.*` unless the writer is root;
+elsewhere a rename may drop them). A file that is not writable is
+refused, as an editor would. A symbolic link is followed: the file it points to is edited and the link
+stays. A hard link to the file keeps the old text, as with any rename-based write. The file is rewritten
+in place instead (so a hard link sees the new text) when a rename would lose something: its owner or
+group cannot be given to a new file, or its extended attributes cannot be copied; and when the folder
+refuses the temporary file, or the rename (a sticky folder such as `/tmp` holding another user’s
+file). An in-place write is not atomic: if it fails, the old bytes are written back, and the system may
+clear a setgid bit, as for any write by someone outside the file’s group.
+
+A `ValueError` names the file, the count expected and found, and the lines `old` starts on.
+
+```pycon
+>>> import os, tempfile
+>>> f = os.path.join(tempfile.mkdtemp(), "a.txt")
+>>> with open(f, "w") as fh:
+...     _ = fh.write("x = 1\ny = 1\n")
+>>> replace_in_file(f, "x = 1", "x = 2")
+'...a.txt: replaced 1 occurrence (line 1)'
+>>> replace_in_file(f, " = ", " := ")
+Traceback (most recent call last):
+...
+ValueError: ...a.txt: expected 1 occurrence of ' = ', found 2 (lines 1, 2)
+>>> replace_in_file(f, "= ", "== ", count=None)
+'...a.txt: replaced 2 occurrences (lines 1, 2)'
+```
+
+* **Return type:**
+  [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
 
 ### lkj.filesys.search_folder_fast(search_term, path_to_search='.', \*, egress=<function \_ripgrep_json_parser>)
 

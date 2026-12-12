@@ -1,4 +1,4 @@
-> built 2026-11-23 02:02 UTC from d3e6253 (master) · lkj 0.1.54. Details: build_info.json
+> built 2026-12-12 21:04 UTC from 35bda78 (master) · lkj 0.1.55. Details: build_info.json
 
 # index.html.md
 
@@ -617,16 +617,17 @@ File system utils
 
 ### Functions
 
-| [`do_nothing`](_autosummary/lkj.filesys.html.md#lkj.filesys.do_nothing)(\*args, \*\*kwargs)                  | Function that does nothing.                                                               |
-|--------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| [`enable_sourcing_from_file`](_autosummary/lkj.filesys.html.md#lkj.filesys.enable_sourcing_from_file)([func, write_output]) | Decorator for functions enables the decorated function to source from a file.             |
-| [`get_app_data_dir`](_autosummary/lkj.filesys.html.md#lkj.filesys.get_app_data_dir)([dirname, if_exists, ...])     | Returns the full path of a directory suitable for storing application-specific data.      |
-| [`get_watermarked_dir`](_autosummary/lkj.filesys.html.md#lkj.filesys.get_watermarked_dir)(dirname[, watermark, ...])  | Get a watermarked directory.                                                              |
-| [`has_watermark`](_autosummary/lkj.filesys.html.md#lkj.filesys.has_watermark)(dirpath[, watermark])             | Check if a directory has a watermark.                                                     |
-| [`rename_file`](_autosummary/lkj.filesys.html.md#lkj.filesys.rename_file)(file, renamer_function, \*[, ...])  | This function takes a list of files and renames them using the provided renamer function. |
-| [`search_folder_fast`](_autosummary/lkj.filesys.html.md#lkj.filesys.search_folder_fast)(search_term[, ...])          | Executes a fast, recursive search using ripgrep and processes the results.                |
-| `simple_jsonl_parser`(string)                                                                    |                                                                                           |
-| [`watermark_dir`](_autosummary/lkj.filesys.html.md#lkj.filesys.watermark_dir)(dirpath[, watermark])             | Watermark.                                                                                |
+| [`do_nothing`](_autosummary/lkj.filesys.html.md#lkj.filesys.do_nothing)(\*args, \*\*kwargs)                    | Function that does nothing.                                                                                                                                                          |
+|----------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [`enable_sourcing_from_file`](_autosummary/lkj.filesys.html.md#lkj.filesys.enable_sourcing_from_file)([func, write_output])   | Decorator for functions enables the decorated function to source from a file.                                                                                                        |
+| [`get_app_data_dir`](_autosummary/lkj.filesys.html.md#lkj.filesys.get_app_data_dir)([dirname, if_exists, ...])       | Returns the full path of a directory suitable for storing application-specific data.                                                                                                 |
+| [`get_watermarked_dir`](_autosummary/lkj.filesys.html.md#lkj.filesys.get_watermarked_dir)(dirname[, watermark, ...])    | Get a watermarked directory.                                                                                                                                                         |
+| [`has_watermark`](_autosummary/lkj.filesys.html.md#lkj.filesys.has_watermark)(dirpath[, watermark])               | Check if a directory has a watermark.                                                                                                                                                |
+| [`rename_file`](_autosummary/lkj.filesys.html.md#lkj.filesys.rename_file)(file, renamer_function, \*[, ...])    | This function takes a list of files and renames them using the provided renamer function.                                                                                            |
+| [`replace_in_file`](_autosummary/lkj.filesys.html.md#lkj.filesys.replace_in_file)(path, old, new, \*[, count, ...]) | Replace `old` by `new` in the text file at `path`, only if `old` occurs exactly `count` times (`count=None`: any number of times, at least once), and say what was done in one line. |
+| [`search_folder_fast`](_autosummary/lkj.filesys.html.md#lkj.filesys.search_folder_fast)(search_term[, ...])            | Executes a fast, recursive search using ripgrep and processes the results.                                                                                                           |
+| `simple_jsonl_parser`(string)                                                                      |                                                                                                                                                                                      |
+| [`watermark_dir`](_autosummary/lkj.filesys.html.md#lkj.filesys.watermark_dir)(dirpath[, watermark])               | Watermark.                                                                                                                                                                           |
 
 ### lkj.filesys.do_nothing(\*args, \*\*kwargs)
 
@@ -742,6 +743,47 @@ Check if a directory has a watermark.
 ### lkj.filesys.rename_file(file, renamer_function, , dry_run=True, verbose=True)
 
 This function takes a list of files and renames them using the provided renamer function.
+
+### lkj.filesys.replace_in_file(path, old, new, , count=1, encoding='utf-8', dry_run=False)
+
+Replace `old` by `new` in the text file at `path`, only if `old` occurs exactly `count`
+times (`count=None`: any number of times, at least once), and say what was done in one line.
+
+The guarded edit an agent otherwise writes by hand each time (read, check the count, replace, write
+back). Occurrences are counted as `str.replace` replaces them (left to right, never overlapping).
+The file is left untouched when the check fails, when the new text cannot be encoded, when `dry_run`
+is true, or when `old == new`. Otherwise it is written to a temporary file beside it, flushed to disk
+and renamed over it, keeping its line endings (`\r\n`, `\r`), its byte order mark (or its
+absence), its owner, group and permission bits, and its extended attributes (POSIX ACLs and labels,
+where the system lists them to the writer: Linux, and not `trusted.*` unless the writer is root;
+elsewhere a rename may drop them). A file that is not writable is
+refused, as an editor would. A symbolic link is followed: the file it points to is edited and the link
+stays. A hard link to the file keeps the old text, as with any rename-based write. The file is rewritten
+in place instead (so a hard link sees the new text) when a rename would lose something: its owner or
+group cannot be given to a new file, or its extended attributes cannot be copied; and when the folder
+refuses the temporary file, or the rename (a sticky folder such as `/tmp` holding another user’s
+file). An in-place write is not atomic: if it fails, the old bytes are written back, and the system may
+clear a setgid bit, as for any write by someone outside the file’s group.
+
+A `ValueError` names the file, the count expected and found, and the lines `old` starts on.
+
+```pycon
+>>> import os, tempfile
+>>> f = os.path.join(tempfile.mkdtemp(), "a.txt")
+>>> with open(f, "w") as fh:
+...     _ = fh.write("x = 1\ny = 1\n")
+>>> replace_in_file(f, "x = 1", "x = 2")
+'...a.txt: replaced 1 occurrence (line 1)'
+>>> replace_in_file(f, " = ", " := ")
+Traceback (most recent call last):
+...
+ValueError: ...a.txt: expected 1 occurrence of ' = ', found 2 (lines 1, 2)
+>>> replace_in_file(f, "= ", "== ", count=None)
+'...a.txt: replaced 2 occurrences (lines 1, 2)'
+```
+
+* **Return type:**
+  [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
 
 ### lkj.filesys.search_folder_fast(search_term, path_to_search='.', \*, egress=<function \_ripgrep_json_parser>)
 
@@ -2368,16 +2410,18 @@ ValueError: Duplicate item detected: test
 
 # About this build
 
-This documentation was built on **2026-11-23 02:02 UTC** from commit <a href="https://github.com/i2mint/lkj/commit/d3e6253f3d002bf2b37fa18dc4eaf52078fac9c9"><code>d3e6253</code></a> on branch <code>master</code>, for **lkj 0.1.54** (from <code>pyproject.toml</code>).
+This documentation was built on **2026-12-12 21:04 UTC** from commit <a href="https://github.com/i2mint/lkj/commit/35bda781d001def09793ba3078c9d0d5ee8e700d"><code>35bda78</code></a> on branch <code>master</code>, for **lkj 0.1.55** (from <code>pyproject.toml</code>).
 
-#### NOTE
-Nothing suggests a mismatch: the tree was clean at the commit above, and the documented version is the one on PyPI.
+#### WARNING
+The documentation and the package may be misaligned:
+
+- The documented version (0.1.55) is behind the latest release on PyPI (0.1.56): `pip install lkj` gives newer code than these docs describe.
 
 ## Source
 
 |                     |                                                                                                                                                   |
 |---------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| Commit              | <a href="https://github.com/i2mint/lkj/commit/d3e6253f3d002bf2b37fa18dc4eaf52078fac9c9"><code>d3e6253f3d002bf2b37fa18dc4eaf52078fac9c9</code></a> |
+| Commit              | <a href="https://github.com/i2mint/lkj/commit/35bda781d001def09793ba3078c9d0d5ee8e700d"><code>35bda781d001def09793ba3078c9d0d5ee8e700d</code></a> |
 | Branch              | <code>master</code>                                                                                                                               |
 | Tags at this commit | none                                                                                                                                              |
 | Working tree        | clean                                                                                                                                             |
@@ -2388,15 +2432,15 @@ Nothing suggests a mismatch: the tree was clean at the commit above, and the doc
 |              |                                                                                            |
 |--------------|--------------------------------------------------------------------------------------------|
 | Repository   | <code>i2mint/lkj</code>                                                                    |
-| Run          | <a href="https://github.com/i2mint/lkj/actions/runs/45097768049">45097768049</a>           |
+| Run          | <a href="https://github.com/i2mint/lkj/actions/runs/49025953623">49025953623</a>           |
 | Ref          | <code>refs/heads/master</code>                                                             |
-| Event commit | <code>d3e6253f3d002bf2b37fa18dc4eaf52078fac9c9</code> (in the history of the built commit) |
+| Event commit | <code>35bda781d001def09793ba3078c9d0d5ee8e700d</code> (in the history of the built commit) |
 
 ## Tools
 
 |          |         |
 |----------|---------|
-| epythet  | 0.2.23  |
+| epythet  | 0.2.26  |
 | Sphinx   | 9.1.1   |
 | docutils | 0.22.4  |
 | Python   | 3.12.16 |
@@ -2415,14 +2459,14 @@ Nothing suggests a mismatch: the tree was clean at the commit above, and the doc
 
 ## Package on PyPI
 
-Latest release: <a href="https://pypi.org/project/lkj/0.1.54/">0.1.54</a>, the same as the documented version.
+Latest release: <a href="https://pypi.org/project/lkj/0.1.56/">0.1.56</a>, newer than the documented version (0.1.55).
 
 ## Reproduce
 
 ```bash
 git clone https://github.com/i2mint/lkj && cd lkj
-git checkout d3e6253f3d002bf2b37fa18dc4eaf52078fac9c9
-pip install "epythet==0.2.23"
+git checkout 35bda781d001def09793ba3078c9d0d5ee8e700d
+pip install "epythet==0.2.26"
 epythet quickstart . --ignore tests/ scrap/ examples/
 ```
 
