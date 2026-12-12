@@ -36,11 +36,12 @@ def test_a_missing_string_names_the_file_and_changes_nothing(tmp_path):
 def test_line_endings_permissions_and_dry_run_are_kept(tmp_path):
     f = _file(tmp_path, "one\r\ntwo\r\n")
     os.chmod(f, 0o750)
+    mode = stat.S_IMODE(os.stat(f).st_mode)  # what the system kept of it (Windows keeps only read-only)
     assert "would replace 1 occurrence (line 2)" in replace_in_file(f, "two", "2", dry_run=True)
     assert open(f, "rb").read() == b"one\r\ntwo\r\n"
     replace_in_file(f, "two", "2")
     assert open(f, "rb").read() == b"one\r\n2\r\n"
-    assert stat.S_IMODE(os.stat(f).st_mode) == 0o750
+    assert stat.S_IMODE(os.stat(f).st_mode) == mode
     assert sorted(os.listdir(tmp_path)) == ["f.txt"]  # no temporary file left
 
 
