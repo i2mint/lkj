@@ -410,15 +410,67 @@ def test_a_file_whose_owner_cannot_be_kept_is_written_in_place(tmp_path, monkeyp
     assert open(f).read() == "ax" and sorted(os.listdir(tmp_path)) == ["f.txt"]
 
 
-def test_extended_attributes_are_kept_by_writing_in_place(tmp_path):
+def test_extended_attributes_are_kept(tmp_path):
+    f = _file(tmp_path, "abcdef")
+    try:
+        os.setxattr(f, "user.origin", b"kept")
+    except (AttributeError, OSError):
+        pytest.skip("no user extended attributes here")
+    replace_in_file(f, "bcdef", "x")
+    assert open(f).read() == "ax" and os.getxattr(f, "user.origin") == b"kept"
+    assert sorted(os.listdir(tmp_path)) == ["f.txt"]
+
+
+def test_attributes_that_cannot_be_copied_mean_an_in_place_write(tmp_path, monkeypatch):
     f = _file(tmp_path, "abcdef")
     try:
         os.setxattr(f, "user.origin", b"kept")
     except (AttributeError, OSError):
         pytest.skip("no user extended attributes here")
     inode = os.stat(f).st_ino
+
+    def refuse(*args):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(os, "setxattr", refuse)
     replace_in_file(f, "bcdef", "x")
     assert open(f).read() == "ax" and os.stat(f).st_ino == inode and os.getxattr(f, "user.origin") == b"kept"
+
+
+def test_a_failed_in_place_write_puts_the_old_bytes_back(tmp_path, monkeypatch):
+    import tempfile
+
+    f = _file(tmp_path, "abcdef")
+    monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError("folder")))
+
+    def full(fd):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match="No space"):
+        replace_in_file(f, "bcdef", "x")
+    assert open(f).read() == "abcdef"
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root")
+def test_a_group_that_cannot_be_kept_means_an_in_place_write(tmp_path, monkeypatch):
+    f = _file(tmp_path, "abcdef")
+    os.chown(f, 65534, 65534)
+    inode, real = os.stat(f).st_ino, os.chown
+    monkeypatch.setattr(os, "chown", lambda path, uid, gid: real(path, uid, 0))  # the owner kept, not the group
+    replace_in_file(f, "bcdef", "x")
+    st = os.stat(f)
+    assert (st.st_ino, st.st_uid, st.st_gid) == (inode, 65534, 65534) and open(f).read() == "ax"
+
+
+def test_a_utf16_file_without_a_mark_stays_without_one(tmp_path):
+    import sys
+
+    codec = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
+    path = tmp_path / "f.txt"
+    path.write_bytes("old text".encode(codec))
+    replace_in_file(str(path), "old", "new", encoding="UTF16")
+    assert path.read_bytes() == "new text".encode(codec)
 
 
 @pytest.mark.parametrize(

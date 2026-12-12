@@ -424,13 +424,15 @@ def replace_in_file(
     The file is left untouched when the check fails, when the new text cannot be encoded, when ``dry_run``
     is true, or when ``old == new``. Otherwise it is written to a temporary file beside it, flushed to disk
     and renamed over it, keeping its line endings (``\\r\\n``, ``\\r``), its byte order mark (or its
-    absence), its owner, group and permission bits. A file that is not writable is refused, as an editor
-    would. A symbolic link is followed: the file it points to is edited and the link stays. A hard link to
-    the file is not updated (it keeps the old text), as with any rename-based write. The file is rewritten
-    in place instead, which is not atomic, when a rename would lose something: the file has extended
-    attributes (an ACL, a label), or its owner or group cannot be given to a new file; and when the folder
+    absence), its owner, group and permission bits, and its extended attributes (POSIX ACLs and labels,
+    where the system lists them: Linux; elsewhere a rename may drop them). A file that is not writable is
+    refused, as an editor would. A symbolic link is followed: the file it points to is edited and the link
+    stays. A hard link to the file keeps the old text, as with any rename-based write. The file is rewritten
+    in place instead (so a hard link sees the new text) when a rename would lose something: its owner or
+    group cannot be given to a new file, or its extended attributes cannot be copied; and when the folder
     refuses the temporary file, or the rename (a sticky folder such as ``/tmp`` holding another user's
-    file).
+    file). An in-place write is not atomic: if it fails, the old bytes are written back, and the system may
+    clear a setgid bit, as for any write by someone outside the file's group.
 
     A ``ValueError`` names the file, the count expected and found, and the lines ``old`` starts on.
 
@@ -477,7 +479,7 @@ def replace_in_file(
     except UnicodeEncodeError as error:
         raise ValueError(f"{path}: the new text is not writable as {encoding}: {error}") from error
     if not dry_run:
-        _write_bytes_atomically(path, data)
+        _write_bytes_atomically(path, data, original=raw)
     verb = "would replace" if dry_run else "replaced"
     return f"{path}: {verb} {_plural(found, 'occurrence')} ({_where(lines)})"
 
@@ -529,11 +531,12 @@ def _encode_like(text: str, raw: bytes, encoding: str) -> bytes:
     return text.encode(encoding)
 
 
-def _write_bytes_atomically(path: Filepath, data: bytes) -> None:
+def _write_bytes_atomically(path: Filepath, data: bytes, *, original: bytes) -> None:
     """Write ``data`` to the file ``path`` points to (through symbolic links): a temporary file beside it,
     flushed to disk, given the file's owner, group and permission bits, then renamed over it, and the
-    folder flushed too. When a rename would lose the file's extended attributes or its owner or group, or
-    the folder refuses the temporary file or (sticky) the rename, the file is rewritten in place."""
+    folder flushed too. When a rename would lose the file's owner, group or extended attributes, or the
+    folder refuses the temporary file or (sticky) the rename, the file is rewritten in place (``original``
+    is written back if that fails)."""
     import errno
     import stat
     import tempfile
@@ -542,14 +545,12 @@ def _write_bytes_atomically(path: Filepath, data: bytes) -> None:
     effective = os.access in os.supports_effective_ids
     if not os.access(target, os.W_OK, effective_ids=effective):
         raise PermissionError(f"{path}: the file is not writable")
-    if _extended_attributes(target):  # an ACL, a label: a new file would not have them
-        return _write_in_place(target, data)
     st = os.stat(target)
     folder = os.path.dirname(target)
     try:
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
     except PermissionError:  # the folder is not writable, the file is: no atomic write possible
-        return _write_in_place(target, data)
+        return _write_in_place(target, data, original)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
@@ -563,7 +564,10 @@ def _write_bytes_atomically(path: Filepath, data: bytes) -> None:
             kept = os.stat(tmp)
             if (kept.st_uid, kept.st_gid) != (st.st_uid, st.st_gid):  # the file would change hands
                 os.unlink(tmp)
-                return _write_in_place(target, data)
+                return _write_in_place(target, data, original)
+        if not _copy_extended_attributes(target, tmp):  # an ACL or a label a new file would not carry
+            os.unlink(tmp)
+            return _write_in_place(target, data, original)
         os.chmod(tmp, stat.S_IMODE(st.st_mode))  # after chown, which may clear setuid and setgid
         try:
             os.replace(tmp, target)
@@ -572,7 +576,7 @@ def _write_bytes_atomically(path: Filepath, data: bytes) -> None:
             if not sticky:  # e.g. a file another program holds open on Windows: never written behind its back
                 raise
             os.unlink(tmp)  # only the owner may replace a file in a sticky folder; the writer may write it
-            return _write_in_place(target, data)
+            return _write_in_place(target, data, original)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -580,20 +584,49 @@ def _write_bytes_atomically(path: Filepath, data: bytes) -> None:
     _fsync_folder(folder)
 
 
-def _extended_attributes(target: str) -> list:
-    """The names of the file's extended attributes (POSIX ACLs included), where the system has them."""
+def _copy_extended_attributes(source: str, target: str) -> bool:
+    """Give ``target`` exactly ``source``'s extended attributes (an inherited default ACL taken away), where
+    the system lists them; whether it could."""
+    if not hasattr(os, "listxattr"):
+        return True
     try:
-        return os.listxattr(target) if hasattr(os, "listxattr") else []
-    except OSError:  # a file system without them
+        names = os.listxattr(source)
+        for name in names:
+            os.setxattr(target, name, os.getxattr(source, name))
+        for name in set(os.listxattr(target)) - set(names):
+            os.removexattr(target, name)
+        return all(os.getxattr(target, n) == os.getxattr(source, n) for n in names)
+    except OSError as error:
+        import errno
+
+        unsupported = (errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP))
+        return error.errno in unsupported and not _listed(source)  # a file system without them, and none to keep
+
+
+def _listed(path: str) -> list:
+    try:
+        return os.listxattr(path)
+    except OSError:
         return []
 
 
-def _write_in_place(target: str, data: bytes) -> None:
-    with open(target, "r+b") as fh:  # not "wb": nothing is emptied before the data is ready
-        fh.write(data)
-        fh.truncate()
-        fh.flush()
-        os.fsync(fh.fileno())
+def _write_in_place(target: str, data: bytes, original: bytes) -> None:
+    """Rewrite the file itself; if that fails, write ``original`` back and raise."""
+    with open(target, "r+b") as fh:
+        try:
+            fh.write(data)
+            fh.truncate()
+            fh.flush()
+            os.fsync(fh.fileno())
+        except BaseException:
+            try:
+                fh.seek(0)
+                fh.write(original)
+                fh.truncate()
+                fh.flush()
+            except OSError:
+                pass
+            raise
 
 
 def _fsync_folder(folder: str) -> None:
