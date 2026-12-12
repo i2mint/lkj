@@ -20,6 +20,7 @@ from lkj.filesys import (
     get_watermarked_dir,
     enable_sourcing_from_file,
     search_folder_fast,  # Fast search for a term in files under a folder (uses rg command)
+    replace_in_file,  # Replace a string in a file only if it occurs exactly as often as expected
 )
 from lkj.strings import (
     print_list,  # Print a list in a nice format (or get a string to process yourself)

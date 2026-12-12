@@ -405,3 +405,80 @@ def rename_file(
         print(f"Renaming {file} to {new_name}")
     if not dry_run:
         os.rename(file, new_name)
+
+
+def replace_in_file(
+    path: Filepath,
+    old: str,
+    new: str,
+    *,
+    count: Optional[int] = 1,
+    encoding: str = "utf-8",
+    dry_run: bool = False,
+) -> str:
+    """Replace ``old`` by ``new`` in the text file at ``path``, only if ``old`` occurs exactly ``count``
+    times (``count=None``: any number of times, at least once), and say what was done in one line.
+
+    The guarded edit an agent otherwise writes by hand each time (read, check the count, replace, write
+    back). The file is written atomically (a temporary file beside it, then a rename), keeps its line
+    endings and permissions, and is left untouched when the check fails or ``dry_run`` is true. A
+    ``ValueError`` names the file, the count expected and found, and the lines ``old`` starts on.
+
+    >>> import os, tempfile
+    >>> f = os.path.join(tempfile.mkdtemp(), "a.txt")
+    >>> with open(f, "w") as fh:
+    ...     _ = fh.write("x = 1\\ny = 1\\n")
+    >>> replace_in_file(f, "x = 1", "x = 2")  # doctest: +ELLIPSIS
+    '...a.txt: replaced 1 occurrence (line 1)'
+    >>> replace_in_file(f, " = ", " := ")  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    ValueError: ...a.txt: expected 1 occurrence of ' = ', found 2 (lines 1, 2)
+    >>> replace_in_file(f, "= ", "== ", count=None)  # doctest: +ELLIPSIS
+    '...a.txt: replaced 2 occurrences (lines 1, 2)'
+    """
+    if not old:
+        raise ValueError("old must be a non-empty string")
+    with open(path, encoding=encoding, newline="") as fh:
+        text = fh.read()
+    found = text.count(old)
+    lines = _lines_of(text, old)
+    where = f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines[:10]))}" + (
+        ", ..." if len(lines) > 10 else ""
+    )
+    if found == 0 or (count is not None and found != count):
+        expected = "at least 1" if count is None else str(count)
+        raise ValueError(
+            f"{path}: expected {expected} occurrence{'' if count == 1 else 's'} of {old!r}, "
+            f"found {found}" + (f" ({where})" if found else "")
+        )
+    if not dry_run:
+        _write_text_atomically(path, text.replace(old, new), encoding=encoding)
+    verb = "would replace" if dry_run else "replaced"
+    return f"{path}: {verb} {found} occurrence{'' if found == 1 else 's'} ({where})"
+
+
+def _lines_of(text: str, sub: str) -> list:
+    """The 1-based line numbers where each occurrence of ``sub`` in ``text`` starts."""
+    out, at = [], text.find(sub)
+    while at >= 0:
+        out.append(text.count("\n", 0, at) + 1)
+        at = text.find(sub, at + len(sub))
+    return out
+
+
+def _write_text_atomically(path: Filepath, text: str, *, encoding: str) -> None:
+    import tempfile
+
+    folder = os.path.dirname(os.path.abspath(path))
+    mode = os.stat(path).st_mode
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
