@@ -435,21 +435,51 @@ def test_attributes_that_cannot_be_copied_mean_an_in_place_write(tmp_path, monke
     monkeypatch.setattr(os, "setxattr", refuse)
     replace_in_file(f, "bcdef", "x")
     assert open(f).read() == "ax" and os.stat(f).st_ino == inode and os.getxattr(f, "user.origin") == b"kept"
+    assert sorted(os.listdir(tmp_path)) == ["f.txt"]
 
 
-def test_a_failed_in_place_write_puts_the_old_bytes_back(tmp_path, monkeypatch):
+@pytest.mark.parametrize("new", ["x", "y" * 20000])
+@pytest.mark.parametrize("error", [OSError(27, "File too large"), KeyboardInterrupt()])
+def test_a_failed_in_place_write_puts_the_old_bytes_back(tmp_path, monkeypatch, new, error):
     import tempfile
 
-    f = _file(tmp_path, "abcdef")
+    f = _file(tmp_path, "abcdef" * 100)
     monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError("folder")))
+    real, calls = os.write, []
 
-    def full(fd):
-        raise OSError(28, "No space left on device")
+    def half_then_fail(fd, data):
+        calls.append(len(data))
+        if len(calls) == 1:
+            return real(fd, bytes(data[: len(data) // 2]))  # a part of the new text reaches the file
+        if len(calls) == 2:
+            raise error
+        return real(fd, data)
 
-    monkeypatch.setattr(os, "fsync", full)
-    with pytest.raises(OSError, match="No space"):
-        replace_in_file(f, "bcdef", "x")
-    assert open(f).read() == "abcdef"
+    monkeypatch.setattr(os, "write", half_then_fail)
+    with pytest.raises(type(error)):
+        replace_in_file(f, "abcdef" * 100, new)
+    assert open(f).read() == "abcdef" * 100
+
+
+def test_inherited_attributes_are_taken_off_the_new_file(tmp_path, monkeypatch):
+    import tempfile
+
+    f = _file(tmp_path, "abc")
+    try:
+        os.setxattr(f, "user.probe", b"x")
+        os.removexattr(f, "user.probe")
+    except (AttributeError, OSError):
+        pytest.skip("no user extended attributes here")
+    real = tempfile.mkstemp
+
+    def inheriting(**kw):
+        fd, tmp = real(**kw)
+        os.setxattr(tmp, "user.inherited", b"x")
+        return fd, tmp
+
+    monkeypatch.setattr(tempfile, "mkstemp", inheriting)
+    replace_in_file(f, "b", "x")
+    assert open(f).read() == "axc" and os.listxattr(f) == [] and sorted(os.listdir(tmp_path)) == ["f.txt"]
 
 
 @pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root")

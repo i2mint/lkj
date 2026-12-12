@@ -425,7 +425,8 @@ def replace_in_file(
     is true, or when ``old == new``. Otherwise it is written to a temporary file beside it, flushed to disk
     and renamed over it, keeping its line endings (``\\r\\n``, ``\\r``), its byte order mark (or its
     absence), its owner, group and permission bits, and its extended attributes (POSIX ACLs and labels,
-    where the system lists them: Linux; elsewhere a rename may drop them). A file that is not writable is
+    where the system lists them to the writer: Linux, and not ``trusted.*`` unless the writer is root;
+    elsewhere a rename may drop them). A file that is not writable is
     refused, as an editor would. A symbolic link is followed: the file it points to is edited and the link
     stays. A hard link to the file keeps the old text, as with any rename-based write. The file is rewritten
     in place instead (so a hard link sees the new text) when a rename would lose something: its owner or
@@ -591,6 +592,8 @@ def _copy_extended_attributes(source: str, target: str) -> bool:
         return True
     try:
         names = os.listxattr(source)
+        if any(n in ("security.ima", "security.evm") for n in names):  # a hash of the old content: the kernel
+            return False  # updates it on an in-place write, a copy would make the new file fail appraisal
         for name in names:
             os.setxattr(target, name, os.getxattr(source, name))
         for name in set(os.listxattr(target)) - set(names):
@@ -611,22 +614,31 @@ def _listed(path: str) -> list:
 
 
 def _write_in_place(target: str, data: bytes, original: bytes) -> None:
-    """Rewrite the file itself; if that fails, write ``original`` back and raise."""
-    with open(target, "r+b") as fh:
+    """Rewrite the file itself, unbuffered; if that fails or is interrupted, write ``original`` back and raise
+    (saying the file may be damaged when even that fails)."""
+    fd = os.open(target, os.O_WRONLY | getattr(os, "O_BINARY", 0))
+    try:
         try:
-            fh.write(data)
-            fh.truncate()
-            fh.flush()
-            os.fsync(fh.fileno())
-        except BaseException:
+            _write_all(fd, data)
+        except BaseException as error:
             try:
-                fh.seek(0)
-                fh.write(original)
-                fh.truncate()
-                fh.flush()
-            except OSError:
-                pass
+                _write_all(fd, original)
+            except BaseException as again:
+                raise OSError(f"{target}: the write failed and the old text could not be put back: "
+                              f"the file may be damaged ({again})") from error
             raise
+    finally:
+        os.close(fd)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """``data`` as the whole content of the open file ``fd``, flushed to disk."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+    os.ftruncate(fd, len(data))
+    os.fsync(fd)
 
 
 def _fsync_folder(folder: str) -> None:
