@@ -420,9 +420,15 @@ def replace_in_file(
     times (``count=None``: any number of times, at least once), and say what was done in one line.
 
     The guarded edit an agent otherwise writes by hand each time (read, check the count, replace, write
-    back). The file is written atomically (a temporary file beside it, then a rename), keeps its line
-    endings and permissions, and is left untouched when the check fails or ``dry_run`` is true. A
-    ``ValueError`` names the file, the count expected and found, and the lines ``old`` starts on.
+    back). Occurrences are counted as ``str.replace`` replaces them (left to right, never overlapping).
+    The file is left untouched when the check fails, when ``dry_run`` is true, or when ``old == new``.
+    Otherwise it is written to a temporary file beside it, flushed to disk and renamed over it, keeping
+    its line endings (``\\r\\n``, ``\\r``), its permission bits and, where allowed, its owner. A symbolic
+    link is followed: the file it points to is edited and the link stays. A hard link to the file is not
+    updated (it keeps the old text), as with any rename-based write; when no temporary file can be made
+    beside it (a folder that is not writable), the file is rewritten in place instead.
+
+    A ``ValueError`` names the file, the count expected and found, and the lines ``old`` starts on.
 
     >>> import os, tempfile
     >>> f = os.path.join(tempfile.mkdtemp(), "a.txt")
@@ -437,47 +443,90 @@ def replace_in_file(
     >>> replace_in_file(f, "= ", "== ", count=None)  # doctest: +ELLIPSIS
     '...a.txt: replaced 2 occurrences (lines 1, 2)'
     """
+    if not isinstance(old, str) or not isinstance(new, str):
+        raise TypeError("old and new must be strings")
     if not old:
         raise ValueError("old must be a non-empty string")
-    with open(path, encoding=encoding, newline="") as fh:
-        text = fh.read()
-    found = text.count(old)
-    lines = _lines_of(text, old)
-    where = f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines[:10]))}" + (
-        ", ..." if len(lines) > 10 else ""
-    )
+    if count is not None and (type(count) is not int or count < 1):
+        raise ValueError(f"count must be a positive int, or None for 'at least once', not {count!r}")
+    try:
+        with open(path, encoding=encoding, newline="") as fh:
+            text = fh.read()
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: not readable as {encoding}: {error}") from error
+    found, lines = _occurrences(text, old)
     if found == 0 or (count is not None and found != count):
-        expected = "at least 1" if count is None else str(count)
+        expected = "at least one occurrence" if count is None else _plural(count, "occurrence")
+        hint = ""
+        if not found and "\n" in old and "\r" not in old and "\r" in text:
+            hint = " (the file's lines end with \\r: old's \\n does not match them)"
         raise ValueError(
-            f"{path}: expected {expected} occurrence{'' if count == 1 else 's'} of {old!r}, "
-            f"found {found}" + (f" ({where})" if found else "")
+            f"{path}: expected {expected} of {old!r}, found {found}"
+            + (f" ({_where(lines)})" if found else "")
+            + hint
         )
-    if not dry_run:
+    if not dry_run and old != new:
         _write_text_atomically(path, text.replace(old, new), encoding=encoding)
     verb = "would replace" if dry_run else "replaced"
-    return f"{path}: {verb} {found} occurrence{'' if found == 1 else 's'} ({where})"
+    return f"{path}: {verb} {_plural(found, 'occurrence')} ({_where(lines)})"
 
 
-def _lines_of(text: str, sub: str) -> list:
-    """The 1-based line numbers where each occurrence of ``sub`` in ``text`` starts."""
-    out, at = [], text.find(sub)
+def _plural(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _where(lines: list, *, shown: int = 10) -> str:
+    """``'line 3'``, ``'lines 1, 4'``: the distinct line numbers, the first ``shown`` of them."""
+    distinct = sorted(set(lines))
+    listed = ", ".join(map(str, distinct[:shown])) + (", ..." if len(distinct) > shown else "")
+    return f"line{'s' if len(distinct) > 1 else ''} {listed}"
+
+
+def _occurrences(text: str, sub: str) -> tuple:
+    """How many times ``sub`` occurs in ``text`` (as ``str.replace`` counts them), and the 1-based line
+    each one starts on, lines ending with ``\\n``, ``\\r\\n`` or ``\\r``."""
+    from bisect import bisect_right
+
+    starts, at = [0], 0
+    for line in text.splitlines(keepends=True):
+        at += len(line)
+        starts.append(at)
+    found, lines, at = 0, [], text.find(sub)
     while at >= 0:
-        out.append(text.count("\n", 0, at) + 1)
+        found += 1
+        lines.append(bisect_right(starts, at))
         at = text.find(sub, at + len(sub))
-    return out
+    return found, lines
 
 
 def _write_text_atomically(path: Filepath, text: str, *, encoding: str) -> None:
+    """Write ``text`` to the file ``path`` points to (through symbolic links): a temporary file beside it,
+    flushed to disk, given the file's permission bits and owner, then renamed over it. When no temporary
+    file can be made there, the file is rewritten in place."""
     import tempfile
 
-    folder = os.path.dirname(os.path.abspath(path))
-    mode = os.stat(path).st_mode
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+    target = os.path.realpath(path)
+    if not os.access(target, os.W_OK):
+        raise PermissionError(f"{path}: the file is not writable")
+    st = os.stat(target)
+    try:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".", suffix=".tmp")
+    except PermissionError:  # the folder is not writable, the file is: no atomic write possible
+        with open(target, "w", encoding=encoding, newline="") as fh:
+            fh.write(text)
+        return
     try:
         with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
             fh.write(text)
-        os.chmod(tmp, mode & 0o7777)
-        os.replace(tmp, path)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if hasattr(os, "chown"):
+            try:
+                os.chown(tmp, st.st_uid, st.st_gid)
+            except OSError:  # not allowed to give it away: it stays the writer's
+                pass
+        os.chmod(tmp, st.st_mode & 0o7777)  # after chown, which may clear setuid and setgid
+        os.replace(tmp, target)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)

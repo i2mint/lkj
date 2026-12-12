@@ -1,11 +1,184 @@
-"""Tests of lkj.filesys.replace_in_file: the guarded one-call edit of a text file."""
+"""Tests for ``lkj.filesys`` (no real ripgrep or user data directory is touched)."""
 
+import json
 import os
-import stat
+import subprocess
 
 import pytest
 
-from lkj.filesys import replace_in_file
+from lkj import filesys
+from lkj.filesys import (
+    _ripgrep_json_parser,
+    do_nothing,
+    enable_sourcing_from_file,
+    get_app_data_dir,
+    get_watermarked_dir,
+    has_watermark,
+    rename_file,
+    search_folder_fast,
+    simple_jsonl_parser,
+    watermark_dir,
+)
+
+
+def _match_line(path="a.py", n=3, text="foo\n", sub="foo"):
+    return json.dumps(
+        {
+            "type": "match",
+            "data": {
+                "path": {"text": path},
+                "line_number": n,
+                "lines": {"text": text},
+                "submatches": [{"match": {"text": sub}, "start": 0, "end": 3}],
+            },
+        }
+    )
+
+
+def test_simple_jsonl_parser():
+    assert simple_jsonl_parser('{"a": 1}\n{"b": 2}') == [{"a": 1}, {"b": 2}]
+
+
+def test_ripgrep_json_parser_keeps_only_matches_and_skips_junk():
+    out = "\n".join(
+        [json.dumps({"type": "begin"}), "not json", "", _match_line(), '{"type":"end"}']
+    )
+    assert _ripgrep_json_parser(out) == [
+        {
+            "path": "a.py",
+            "line_number": 3,
+            "line_text": "foo\n",
+            "submatches": [{"match_text": "foo", "start": 0, "end": 3}],
+        }
+    ]
+
+
+class _Done:
+    def __init__(self, stdout=""):
+        self.stdout = stdout
+
+
+def test_search_folder_fast_without_rg_returns_none(monkeypatch, capsys):
+    monkeypatch.setattr(filesys.shutil, "which", lambda name: None)
+    assert search_folder_fast("x") is None
+    assert "ripgrep" in capsys.readouterr().out
+
+
+def test_search_folder_fast_parses_output_and_raw_egress(monkeypatch):
+    monkeypatch.setattr(filesys.shutil, "which", lambda name: "/usr/bin/rg")
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return _Done(_match_line())
+
+    monkeypatch.setattr(filesys.subprocess, "run", fake_run)
+    (hit,) = search_folder_fast("foo", "some/dir")
+    assert hit["path"] == "a.py"
+    assert calls[0][-2:] == ["foo", "some/dir"]
+    assert search_folder_fast("foo", egress=None) == _match_line()
+
+
+def test_search_folder_fast_no_match_and_real_error(monkeypatch, capsys):
+    monkeypatch.setattr(filesys.shutil, "which", lambda name: "/usr/bin/rg")
+
+    def no_match(cmd, **kw):
+        raise subprocess.CalledProcessError(1, cmd, stderr="")
+
+    monkeypatch.setattr(filesys.subprocess, "run", no_match)
+    assert search_folder_fast("foo") == []
+
+    def bad(cmd, **kw):
+        raise subprocess.CalledProcessError(2, cmd, stderr="boom")
+
+    monkeypatch.setattr(filesys.subprocess, "run", bad)
+    assert search_folder_fast("foo") is None
+    assert "boom" in capsys.readouterr().out
+
+    def missing(cmd, **kw):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(filesys.subprocess, "run", missing)
+    assert search_folder_fast("foo") is None
+
+
+def test_enable_sourcing_from_file(tmp_path):
+    @enable_sourcing_from_file
+    def shout(s):
+        return s.upper()
+
+    f = tmp_path / "in.txt"
+    f.write_text("abc")
+    assert shout("abc") == "ABC"  # not a path: used as is
+    assert shout(str(f)) == "ABC"  # a path: content is read
+    assert f.read_text() == "abc"
+
+    out = tmp_path / "out.txt"
+    assert shout(str(f), write_output=str(out)) == "ABC"
+    assert out.read_text() == "ABC"
+    assert shout(str(f), write_output=True) == "ABC"
+    assert f.read_text() == "ABC"
+
+
+def test_enable_sourcing_from_file_factory_form(tmp_path):
+    @enable_sourcing_from_file(write_output=True)
+    def shout(s):
+        return s.upper()
+
+    f = tmp_path / "in.txt"
+    f.write_text("abc")
+    shout(str(f))
+    assert f.read_text() == "ABC"
+
+
+def test_do_nothing():
+    assert do_nothing(1, a=2) is None
+
+
+def test_get_app_data_dir_callbacks(tmp_path):
+    root = str(tmp_path) + os.sep
+    made = get_app_data_dir("new", rootdir=root)
+    assert os.path.isdir(made)
+    seen = []
+    again = get_app_data_dir("new", rootdir=root, if_exists=seen.append)
+    assert again == made and seen == [made]
+    # None callbacks are allowed
+    assert get_app_data_dir("other", rootdir=root, if_does_not_exist=None)
+    assert not os.path.isdir(os.path.join(root, "other"))
+
+
+def test_watermark_roundtrip_and_validation_failure(tmp_path):
+    d = tmp_path / "d"
+    d.mkdir()
+    assert not has_watermark(str(d))
+    watermark_dir(str(d))
+    assert has_watermark(str(d))
+
+    root = str(tmp_path) + os.sep
+    p = get_watermarked_dir("wm", rootdir=root)
+    assert has_watermark(p)
+    assert get_watermarked_dir("wm", rootdir=root) == p  # second call validates
+    os.remove(os.path.join(p, ".lkj"))
+    with pytest.raises(ValueError, match="not watermarked"):
+        get_watermarked_dir("wm", rootdir=root)
+
+
+def test_rename_file_dry_run_and_real(tmp_path, capsys):
+    f = tmp_path / "a.txt"
+    f.write_text("x")
+    rename_file(str(f), lambda p: p + ".bak")  # dry run by default
+    assert f.exists()
+    assert "Renaming" in capsys.readouterr().out
+    rename_file(str(f), lambda p: p + ".bak", dry_run=False, verbose=False)
+    assert not f.exists() and (tmp_path / "a.txt.bak").exists()
+
+
+# replace_in_file: the guarded one-call edit of a text file
+
+import stat  # noqa: E402
+
+from lkj.filesys import replace_in_file  # noqa: E402
+
 
 
 def _file(tmp_path, text, name="f.txt"):
@@ -50,3 +223,103 @@ def test_a_multiline_string_and_many_occurrences(tmp_path):
     assert replace_in_file(f, "def f():\n    pass", "def f():\n    return 1").endswith("(line 13)")
     msg = replace_in_file(f, "x", "y", count=None)
     assert msg.endswith("(lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ...)")
+
+
+def test_count_must_be_a_positive_int_or_none(tmp_path):
+    f = _file(tmp_path, "a")
+    for count in (0, -1, True, 2.0):
+        with pytest.raises(ValueError, match="count must be"):
+            replace_in_file(f, "a", "b", count=count)
+    with pytest.raises(TypeError):
+        replace_in_file(f, b"a", "b")
+    with pytest.raises(ValueError, match="expected at least one occurrence of 'z', found 0"):
+        replace_in_file(f, "z", "y", count=None)
+    with pytest.raises(ValueError, match="expected 2 occurrences of 'a', found 1"):
+        replace_in_file(f, "a", "y", count=2)
+
+
+def test_occurrences_are_counted_as_str_replace_does(tmp_path):
+    f = _file(tmp_path, "aaa\n")
+    assert replace_in_file(f, "aa", "b") == f"{f}: replaced 1 occurrence (line 1)"
+    assert open(f).read() == "ba\n"
+
+
+def test_lines_are_numbered_whatever_their_ending_and_listed_once(tmp_path):
+    f = _file(tmp_path, "a\rb\rX X\r\r\nX\n")
+    assert replace_in_file(f, "X", "Y", count=3).endswith("(lines 3, 5)")
+    assert open(f, "rb").read() == b"a\rb\rY Y\r\r\nY\n"
+
+
+def test_a_crlf_file_says_why_a_newline_does_not_match(tmp_path):
+    f = _file(tmp_path, "a\r\nb\r\n")
+    with pytest.raises(ValueError, match="end with"):
+        replace_in_file(f, "a\nb", "c")
+
+
+def test_a_file_not_in_the_encoding_is_named(tmp_path):
+    path = tmp_path / "f.bin"
+    path.write_bytes(b"\xff\xfe\xfa")
+    with pytest.raises(ValueError, match="f.bin: not readable as utf-8"):
+        replace_in_file(str(path), "a", "b")
+
+
+def test_nothing_is_written_when_old_is_new(tmp_path):
+    f = _file(tmp_path, "abc")
+    os.utime(f, (1, 1))
+    replace_in_file(f, "b", "b")
+    assert os.stat(f).st_mtime == 1
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="symbolic links")
+def test_a_symbolic_link_is_followed_and_kept(tmp_path):
+    target = _file(tmp_path, "hello", name="target.txt")
+    link = tmp_path / "link.txt"
+    link.symlink_to(target)
+    replace_in_file(str(link), "hello", "bye")
+    assert link.is_symlink() and open(target).read() == "bye"
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root")
+def test_the_owner_and_special_bits_are_kept(tmp_path):
+    f = _file(tmp_path, "abc")
+    os.chown(f, 65534, 65534)
+    os.chmod(f, 0o2750)
+    replace_in_file(f, "b", "x")
+    st = os.stat(f)
+    assert (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (65534, 65534, 0o2750)
+
+
+def test_a_failed_write_leaves_the_file_and_no_temporary_file(tmp_path, monkeypatch):
+    f = _file(tmp_path, "abc")
+
+    def refuse(src, dst):
+        raise OSError("refused")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(OSError, match="refused"):
+        replace_in_file(f, "b", "x")
+    assert open(f).read() == "abc" and sorted(os.listdir(tmp_path)) == ["f.txt"]
+
+
+def test_the_temporary_file_is_made_beside_the_file(tmp_path, monkeypatch):
+    import tempfile
+
+    f = _file(tmp_path, "abc")
+    seen = []
+    real = tempfile.mkstemp
+    monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: seen.append(kw["dir"]) or real(**kw))
+    replace_in_file(f, "b", "x")
+    assert seen == [str(tmp_path)]
+
+
+def test_a_folder_that_cannot_take_a_temporary_file_is_written_in_place(tmp_path, monkeypatch):
+    import tempfile
+
+    f = _file(tmp_path, "a\r\nb")
+
+    def refuse(**kw):
+        raise PermissionError("folder")
+
+    monkeypatch.setattr(tempfile, "mkstemp", refuse)
+    replace_in_file(f, "b", "x")
+    assert open(f, "rb").read() == b"a\r\nx"
