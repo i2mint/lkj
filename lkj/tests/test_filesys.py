@@ -323,3 +323,65 @@ def test_a_folder_that_cannot_take_a_temporary_file_is_written_in_place(tmp_path
     monkeypatch.setattr(tempfile, "mkstemp", refuse)
     replace_in_file(f, "b", "x")
     assert open(f, "rb").read() == b"a\r\nx"
+
+
+@pytest.mark.parametrize("in_place", [False, True])
+def test_a_text_the_encoding_cannot_hold_leaves_the_file_whole(tmp_path, monkeypatch, in_place):
+    import tempfile
+
+    path = tmp_path / "f.txt"
+    path.write_bytes("café old".encode("latin-1"))
+    if in_place:
+        monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError("folder")))
+    for dry_run in (True, False):
+        with pytest.raises(ValueError, match="f.txt: the new text is not writable as latin-1"):
+            replace_in_file(str(path), "old", "€", encoding="latin-1", dry_run=dry_run)
+    assert path.read_bytes() == "café old".encode("latin-1")
+    assert replace_in_file(str(path), "old", "new", encoding="latin-1").endswith("replaced 1 occurrence (line 1)")
+    assert path.read_bytes() == "café new".encode("latin-1")
+
+
+def test_a_form_feed_or_a_line_separator_does_not_end_a_line(tmp_path):
+    for text, line in (("a = 1\n\x0c\nb = 1\nTARGET\n", 4), ("x y\nTARGET\n", 2), ("x\x0by\x1cz\x85\nTARGET\n", 2)):
+        f = _file(tmp_path, text)
+        assert replace_in_file(f, "TARGET", "T", dry_run=True).endswith(f"(line {line})")
+
+
+def test_old_equal_to_new_says_nothing_changed(tmp_path):
+    f = _file(tmp_path, "abc")
+    assert replace_in_file(f, "b", "b") == f"{f}: unchanged, old == new (1 occurrence, line 1)"
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root writes anything")
+def test_a_file_that_is_not_writable_is_refused(tmp_path):
+    f = _file(tmp_path, "abc")
+    os.chmod(f, 0o444)
+    with pytest.raises(PermissionError, match="not writable"):
+        replace_in_file(f, "b", "x")
+    assert open(f).read() == "abc"
+
+
+def test_a_folder_that_refuses_the_rename_is_written_in_place(tmp_path, monkeypatch):
+    f = _file(tmp_path, "abc")
+
+    def refuse(src, dst):
+        raise PermissionError("sticky folder")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    replace_in_file(f, "b", "x")
+    assert open(f).read() == "axc" and sorted(os.listdir(tmp_path)) == ["f.txt"]
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root")
+def test_setgid_is_dropped_when_the_group_cannot_be_kept(tmp_path, monkeypatch):
+    f = _file(tmp_path, "abc")
+    os.chown(f, 65534, 65534)
+    os.chmod(f, 0o2750)
+
+    def refuse(*args):
+        raise PermissionError("not yours to give")
+
+    monkeypatch.setattr(os, "chown", refuse)
+    replace_in_file(f, "b", "x")
+    st = os.stat(f)
+    assert st.st_gid != 65534 and stat.S_IMODE(st.st_mode) == 0o750

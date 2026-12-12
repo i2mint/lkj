@@ -421,12 +421,15 @@ def replace_in_file(
 
     The guarded edit an agent otherwise writes by hand each time (read, check the count, replace, write
     back). Occurrences are counted as ``str.replace`` replaces them (left to right, never overlapping).
-    The file is left untouched when the check fails, when ``dry_run`` is true, or when ``old == new``.
-    Otherwise it is written to a temporary file beside it, flushed to disk and renamed over it, keeping
-    its line endings (``\\r\\n``, ``\\r``), its permission bits and, where allowed, its owner. A symbolic
-    link is followed: the file it points to is edited and the link stays. A hard link to the file is not
-    updated (it keeps the old text), as with any rename-based write; when no temporary file can be made
-    beside it (a folder that is not writable), the file is rewritten in place instead.
+    The file is left untouched when the check fails, when the new text cannot be encoded, when ``dry_run``
+    is true, or when ``old == new``. Otherwise it is written to a temporary file beside it, flushed to disk
+    and renamed over it, keeping its line endings (``\\r\\n``, ``\\r``), its permission bits and, where
+    allowed, its owner and group (the setuid and setgid bits are kept only with them). A file that is not
+    writable is refused, as an editor would. A symbolic link is followed: the file it points to is edited
+    and the link stays. A hard link to the file is not updated (it keeps the old text), as with any
+    rename-based write. When the folder refuses the temporary file or the rename (a folder that is not
+    writable, or a sticky one such as ``/tmp`` holding another user's file), the file is rewritten in
+    place instead, which is not atomic.
 
     A ``ValueError`` names the file, the count expected and found, and the lines ``old`` starts on.
 
@@ -454,7 +457,7 @@ def replace_in_file(
             text = fh.read()
     except UnicodeDecodeError as error:
         raise ValueError(f"{path}: not readable as {encoding}: {error}") from error
-    found, lines = _occurrences(text, old)
+    found, lines = _occurrences(text, old)  # lines end with \n, \r\n or \r, never \f or \u2028
     if found == 0 or (count is not None and found != count):
         expected = "at least one occurrence" if count is None else _plural(count, "occurrence")
         hint = ""
@@ -465,8 +468,14 @@ def replace_in_file(
             + (f" ({_where(lines)})" if found else "")
             + hint
         )
-    if not dry_run and old != new:
-        _write_text_atomically(path, text.replace(old, new), encoding=encoding)
+    if old == new:
+        return f"{path}: unchanged, old == new ({_plural(found, 'occurrence')}, {_where(lines)})"
+    try:  # before anything is written, so a text the encoding cannot hold never empties the file
+        data = text.replace(old, new).encode(encoding)
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{path}: the new text is not writable as {encoding}: {error}") from error
+    if not dry_run:
+        _write_bytes_atomically(path, data)
     verb = "would replace" if dry_run else "replaced"
     return f"{path}: {verb} {_plural(found, 'occurrence')} ({_where(lines)})"
 
@@ -485,12 +494,10 @@ def _where(lines: list, *, shown: int = 10) -> str:
 def _occurrences(text: str, sub: str) -> tuple:
     """How many times ``sub`` occurs in ``text`` (as ``str.replace`` counts them), and the 1-based line
     each one starts on, lines ending with ``\\n``, ``\\r\\n`` or ``\\r``."""
+    import re
     from bisect import bisect_right
 
-    starts, at = [0], 0
-    for line in text.splitlines(keepends=True):
-        at += len(line)
-        starts.append(at)
+    starts = [0] + [m.end() for m in re.finditer(r"\r\n|\r|\n", text)]  # not splitlines: it also splits at \f
     found, lines, at = 0, [], text.find(sub)
     while at >= 0:
         found += 1
@@ -499,35 +506,72 @@ def _occurrences(text: str, sub: str) -> tuple:
     return found, lines
 
 
-def _write_text_atomically(path: Filepath, text: str, *, encoding: str) -> None:
-    """Write ``text`` to the file ``path`` points to (through symbolic links): a temporary file beside it,
-    flushed to disk, given the file's permission bits and owner, then renamed over it. When no temporary
-    file can be made there, the file is rewritten in place."""
+def _write_bytes_atomically(path: Filepath, data: bytes) -> None:
+    """Write ``data`` to the file ``path`` points to (through symbolic links): a temporary file beside it,
+    flushed to disk, given the file's owner, group and permission bits, then renamed over it, and the
+    folder flushed too. When the folder refuses the temporary file or the rename, the file is rewritten
+    in place."""
+    import stat
     import tempfile
 
     target = os.path.realpath(path)
-    if not os.access(target, os.W_OK):
+    effective = os.access in os.supports_effective_ids
+    if not os.access(target, os.W_OK, effective_ids=effective):
         raise PermissionError(f"{path}: the file is not writable")
     st = os.stat(target)
+    folder = os.path.dirname(target)
     try:
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".", suffix=".tmp")
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
     except PermissionError:  # the folder is not writable, the file is: no atomic write possible
-        with open(target, "w", encoding=encoding, newline="") as fh:
-            fh.write(text)
-        return
+        return _write_in_place(target, data)
     try:
-        with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
-            fh.write(text)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+        mode = stat.S_IMODE(st.st_mode)
         if hasattr(os, "chown"):
-            try:
-                os.chown(tmp, st.st_uid, st.st_gid)
-            except OSError:  # not allowed to give it away: it stays the writer's
-                pass
-        os.chmod(tmp, st.st_mode & 0o7777)  # after chown, which may clear setuid and setgid
-        os.replace(tmp, target)
+            for uid, gid in ((st.st_uid, st.st_gid), (-1, st.st_gid)):
+                try:
+                    os.chown(tmp, uid, gid)
+                    break
+                except OSError:  # not allowed to give it away: it stays the writer's
+                    pass
+            kept = os.stat(tmp)
+            if kept.st_uid != st.st_uid:  # setuid or setgid for another owner or group than the file's: never
+                mode &= ~stat.S_ISUID
+            if kept.st_gid != st.st_gid:
+                mode &= ~stat.S_ISGID
+        os.chmod(tmp, mode)  # after chown, which may clear setuid and setgid
+        try:
+            os.replace(tmp, target)
+        except PermissionError:  # a sticky folder: only the owner may replace the file, the writer may write it
+            os.unlink(tmp)
+            return _write_in_place(target, data)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+    _fsync_folder(folder)
+
+
+def _write_in_place(target: str, data: bytes) -> None:
+    with open(target, "r+b") as fh:  # not "wb": nothing is emptied before the data is ready
+        fh.write(data)
+        fh.truncate()
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _fsync_folder(folder: str) -> None:
+    """Flush the folder's entry for a renamed file, where the system allows it (not on Windows)."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
