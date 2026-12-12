@@ -455,16 +455,22 @@ def replace_in_file(
     if not old:
         raise ValueError("old must be a non-empty string")
     if count is not None and (type(count) is not int or count < 1):
-        raise ValueError(f"count must be a positive int, or None for 'at least once', not {count!r}")
+        raise ValueError(
+            f"count must be a positive int, or None for 'at least once', not {count!r}"
+        )
     with open(path, "rb") as fh:
         raw = fh.read()
     try:
         text = raw.decode(encoding)  # bytes, so \r\n and \r are kept as they are
     except UnicodeDecodeError as error:
         raise ValueError(f"{path}: not readable as {encoding}: {error}") from error
-    found, lines = _occurrences(text, old)  # lines end with \n, \r\n or \r, never \f or \u2028
+    found, lines = _occurrences(
+        text, old
+    )  # lines end with \n, \r\n or \r, never \f or \u2028
     if found == 0 or (count is not None and found != count):
-        expected = "at least one occurrence" if count is None else _plural(count, "occurrence")
+        expected = (
+            "at least one occurrence" if count is None else _plural(count, "occurrence")
+        )
         hint = ""
         if not found and "\n" in old and "\r" not in old and "\r" in text:
             hint = " (the file's lines end with \\r: old's \\n does not match them)"
@@ -478,7 +484,9 @@ def replace_in_file(
     try:  # before anything is written, so a text the encoding cannot hold never empties the file
         data = _encode_like(text.replace(old, new), raw, encoding)
     except UnicodeEncodeError as error:
-        raise ValueError(f"{path}: the new text is not writable as {encoding}: {error}") from error
+        raise ValueError(
+            f"{path}: the new text is not writable as {encoding}: {error}"
+        ) from error
     if not dry_run:
         _write_bytes_atomically(path, data, original=raw)
     verb = "would replace" if dry_run else "replaced"
@@ -492,7 +500,9 @@ def _plural(n: int, noun: str) -> str:
 def _where(lines: list, *, shown: int = 10) -> str:
     """``'line 3'``, ``'lines 1, 4'``: the distinct line numbers, the first ``shown`` of them."""
     distinct = sorted(set(lines))
-    listed = ", ".join(map(str, distinct[:shown])) + (", ..." if len(distinct) > shown else "")
+    listed = ", ".join(map(str, distinct[:shown])) + (
+        ", ..." if len(distinct) > shown else ""
+    )
     return f"line{'s' if len(distinct) > 1 else ''} {listed}"
 
 
@@ -502,7 +512,9 @@ def _occurrences(text: str, sub: str) -> tuple:
     import re
     from bisect import bisect_right
 
-    starts = [0] + [m.end() for m in re.finditer(r"\r\n|\r|\n", text)]  # not splitlines: it also splits at \f
+    starts = [0] + [
+        m.end() for m in re.finditer(r"\r\n|\r|\n", text)
+    ]  # not splitlines: it also splits at \f
     found, lines, at = 0, [], text.find(sub)
     while at >= 0:
         found += 1
@@ -519,14 +531,22 @@ def _encode_like(text: str, raw: bytes, encoding: str) -> bytes:
 
     name = codecs.lookup(encoding).name
     marks = {
-        "utf-16": ((codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")),
-        "utf-32": ((codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be")),
+        "utf-16": (
+            (codecs.BOM_UTF16_LE, "utf-16-le"),
+            (codecs.BOM_UTF16_BE, "utf-16-be"),
+        ),
+        "utf-32": (
+            (codecs.BOM_UTF32_LE, "utf-32-le"),
+            (codecs.BOM_UTF32_BE, "utf-32-be"),
+        ),
     }
     if name in marks:
         for mark, codec in sorted(marks[name], key=lambda m: -len(m[0])):
             if raw.startswith(mark):
                 return mark + text.encode(codec)
-        return text.encode(f"{name}-{'le' if sys.byteorder == 'little' else 'be'}")  # read with no mark
+        return text.encode(
+            f"{name}-{'le' if sys.byteorder == 'little' else 'be'}"
+        )  # read with no mark
     if name == "utf-8-sig" and not raw.startswith(codecs.BOM_UTF8):
         return text.encode("utf-8")
     return text.encode(encoding)
@@ -550,7 +570,9 @@ def _write_bytes_atomically(path: Filepath, data: bytes, *, original: bytes) -> 
     folder = os.path.dirname(target)
     try:
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
-    except PermissionError:  # the folder is not writable, the file is: no atomic write possible
+    except (
+        PermissionError
+    ):  # the folder is not writable, the file is: no atomic write possible
         return _write_in_place(target, data, original)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -563,20 +585,33 @@ def _write_bytes_atomically(path: Filepath, data: bytes, *, original: bytes) -> 
             except OSError:  # not allowed to give it away
                 pass
             kept = os.stat(tmp)
-            if (kept.st_uid, kept.st_gid) != (st.st_uid, st.st_gid):  # the file would change hands
+            if (kept.st_uid, kept.st_gid) != (
+                st.st_uid,
+                st.st_gid,
+            ):  # the file would change hands
                 os.unlink(tmp)
                 return _write_in_place(target, data, original)
-        if not _copy_extended_attributes(target, tmp):  # an ACL or a label a new file would not carry
+        if not _copy_extended_attributes(
+            target, tmp
+        ):  # an ACL or a label a new file would not carry
             os.unlink(tmp)
             return _write_in_place(target, data, original)
-        os.chmod(tmp, stat.S_IMODE(st.st_mode))  # after chown, which may clear setuid and setgid
+        os.chmod(
+            tmp, stat.S_IMODE(st.st_mode)
+        )  # after chown, which may clear setuid and setgid
         try:
             os.replace(tmp, target)
         except PermissionError as error:
-            sticky = os.name != "nt" and error.errno == errno.EPERM and os.stat(folder).st_mode & stat.S_ISVTX
+            sticky = (
+                os.name != "nt"
+                and error.errno == errno.EPERM
+                and os.stat(folder).st_mode & stat.S_ISVTX
+            )
             if not sticky:  # e.g. a file another program holds open on Windows: never written behind its back
                 raise
-            os.unlink(tmp)  # only the owner may replace a file in a sticky folder; the writer may write it
+            os.unlink(
+                tmp
+            )  # only the owner may replace a file in a sticky folder; the writer may write it
             return _write_in_place(target, data, original)
     except BaseException:
         if os.path.exists(tmp):
@@ -592,7 +627,9 @@ def _copy_extended_attributes(source: str, target: str) -> bool:
         return True
     try:
         names = os.listxattr(source)
-        if any(n in ("security.ima", "security.evm") for n in names):  # a hash of the old content: the kernel
+        if any(
+            n in ("security.ima", "security.evm") for n in names
+        ):  # a hash of the old content: the kernel
             return False  # updates it on an in-place write, a copy would make the new file fail appraisal
         for name in names:
             os.setxattr(target, name, os.getxattr(source, name))
@@ -603,7 +640,9 @@ def _copy_extended_attributes(source: str, target: str) -> bool:
         import errno
 
         unsupported = (errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP))
-        return error.errno in unsupported and not _listed(source)  # a file system without them, and none to keep
+        return error.errno in unsupported and not _listed(
+            source
+        )  # a file system without them, and none to keep
 
 
 def _listed(path: str) -> list:
@@ -624,8 +663,10 @@ def _write_in_place(target: str, data: bytes, original: bytes) -> None:
             try:
                 _write_all(fd, original)
             except BaseException as again:
-                raise OSError(f"{target}: the write failed and the old text could not be put back: "
-                              f"the file may be damaged ({again})") from error
+                raise OSError(
+                    f"{target}: the write failed and the old text could not be put back: "
+                    f"the file may be damaged ({again})"
+                ) from error
             raise
     finally:
         os.close(fd)
