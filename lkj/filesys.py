@@ -405,3 +405,254 @@ def rename_file(
         print(f"Renaming {file} to {new_name}")
     if not dry_run:
         os.rename(file, new_name)
+
+
+def replace_in_file(
+    path: Filepath,
+    old: str,
+    new: str,
+    *,
+    count: Optional[int] = 1,
+    encoding: str = "utf-8",
+    dry_run: bool = False,
+) -> str:
+    """Replace ``old`` by ``new`` in the text file at ``path``, only if ``old`` occurs exactly ``count``
+    times (``count=None``: any number of times, at least once), and say what was done in one line.
+
+    The guarded edit an agent otherwise writes by hand each time (read, check the count, replace, write
+    back). Occurrences are counted as ``str.replace`` replaces them (left to right, never overlapping).
+    The file is left untouched when the check fails, when the new text cannot be encoded, when ``dry_run``
+    is true, or when ``old == new``. Otherwise it is written to a temporary file beside it, flushed to disk
+    and renamed over it, keeping its line endings (``\\r\\n``, ``\\r``), its byte order mark (or its
+    absence), its owner, group and permission bits, and its extended attributes (POSIX ACLs and labels,
+    where the system lists them to the writer: Linux, and not ``trusted.*`` unless the writer is root;
+    elsewhere a rename may drop them). A file that is not writable is
+    refused, as an editor would. A symbolic link is followed: the file it points to is edited and the link
+    stays. A hard link to the file keeps the old text, as with any rename-based write. The file is rewritten
+    in place instead (so a hard link sees the new text) when a rename would lose something: its owner or
+    group cannot be given to a new file, or its extended attributes cannot be copied; and when the folder
+    refuses the temporary file, or the rename (a sticky folder such as ``/tmp`` holding another user's
+    file). An in-place write is not atomic: if it fails, the old bytes are written back, and the system may
+    clear a setgid bit, as for any write by someone outside the file's group.
+
+    A ``ValueError`` names the file, the count expected and found, and the lines ``old`` starts on.
+
+    >>> import os, tempfile
+    >>> f = os.path.join(tempfile.mkdtemp(), "a.txt")
+    >>> with open(f, "w") as fh:
+    ...     _ = fh.write("x = 1\\ny = 1\\n")
+    >>> replace_in_file(f, "x = 1", "x = 2")  # doctest: +ELLIPSIS
+    '...a.txt: replaced 1 occurrence (line 1)'
+    >>> replace_in_file(f, " = ", " := ")  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    ValueError: ...a.txt: expected 1 occurrence of ' = ', found 2 (lines 1, 2)
+    >>> replace_in_file(f, "= ", "== ", count=None)  # doctest: +ELLIPSIS
+    '...a.txt: replaced 2 occurrences (lines 1, 2)'
+    """
+    if not isinstance(old, str) or not isinstance(new, str):
+        raise TypeError("old and new must be strings")
+    if not old:
+        raise ValueError("old must be a non-empty string")
+    if count is not None and (type(count) is not int or count < 1):
+        raise ValueError(f"count must be a positive int, or None for 'at least once', not {count!r}")
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    try:
+        text = raw.decode(encoding)  # bytes, so \r\n and \r are kept as they are
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: not readable as {encoding}: {error}") from error
+    found, lines = _occurrences(text, old)  # lines end with \n, \r\n or \r, never \f or \u2028
+    if found == 0 or (count is not None and found != count):
+        expected = "at least one occurrence" if count is None else _plural(count, "occurrence")
+        hint = ""
+        if not found and "\n" in old and "\r" not in old and "\r" in text:
+            hint = " (the file's lines end with \\r: old's \\n does not match them)"
+        raise ValueError(
+            f"{path}: expected {expected} of {old!r}, found {found}"
+            + (f" ({_where(lines)})" if found else "")
+            + hint
+        )
+    if old == new:
+        return f"{path}: unchanged, old == new ({_plural(found, 'occurrence')}, {_where(lines)})"
+    try:  # before anything is written, so a text the encoding cannot hold never empties the file
+        data = _encode_like(text.replace(old, new), raw, encoding)
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{path}: the new text is not writable as {encoding}: {error}") from error
+    if not dry_run:
+        _write_bytes_atomically(path, data, original=raw)
+    verb = "would replace" if dry_run else "replaced"
+    return f"{path}: {verb} {_plural(found, 'occurrence')} ({_where(lines)})"
+
+
+def _plural(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _where(lines: list, *, shown: int = 10) -> str:
+    """``'line 3'``, ``'lines 1, 4'``: the distinct line numbers, the first ``shown`` of them."""
+    distinct = sorted(set(lines))
+    listed = ", ".join(map(str, distinct[:shown])) + (", ..." if len(distinct) > shown else "")
+    return f"line{'s' if len(distinct) > 1 else ''} {listed}"
+
+
+def _occurrences(text: str, sub: str) -> tuple:
+    """How many times ``sub`` occurs in ``text`` (as ``str.replace`` counts them), and the 1-based line
+    each one starts on, lines ending with ``\\n``, ``\\r\\n`` or ``\\r``."""
+    import re
+    from bisect import bisect_right
+
+    starts = [0] + [m.end() for m in re.finditer(r"\r\n|\r|\n", text)]  # not splitlines: it also splits at \f
+    found, lines, at = 0, [], text.find(sub)
+    while at >= 0:
+        found += 1
+        lines.append(bisect_right(starts, at))
+        at = text.find(sub, at + len(sub))
+    return found, lines
+
+
+def _encode_like(text: str, raw: bytes, encoding: str) -> bytes:
+    """``text`` encoded as the file's ``raw`` bytes were: a utf-16 or utf-32 file keeps the byte order its
+    mark names (or the one it was read in, with no mark), a ``utf-8-sig`` file without a mark gets none."""
+    import codecs
+    import sys
+
+    name = codecs.lookup(encoding).name
+    marks = {
+        "utf-16": ((codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")),
+        "utf-32": ((codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be")),
+    }
+    if name in marks:
+        for mark, codec in sorted(marks[name], key=lambda m: -len(m[0])):
+            if raw.startswith(mark):
+                return mark + text.encode(codec)
+        return text.encode(f"{name}-{'le' if sys.byteorder == 'little' else 'be'}")  # read with no mark
+    if name == "utf-8-sig" and not raw.startswith(codecs.BOM_UTF8):
+        return text.encode("utf-8")
+    return text.encode(encoding)
+
+
+def _write_bytes_atomically(path: Filepath, data: bytes, *, original: bytes) -> None:
+    """Write ``data`` to the file ``path`` points to (through symbolic links): a temporary file beside it,
+    flushed to disk, given the file's owner, group and permission bits, then renamed over it, and the
+    folder flushed too. When a rename would lose the file's owner, group or extended attributes, or the
+    folder refuses the temporary file or (sticky) the rename, the file is rewritten in place (``original``
+    is written back if that fails)."""
+    import errno
+    import stat
+    import tempfile
+
+    target = os.path.realpath(path)
+    effective = os.access in os.supports_effective_ids
+    if not os.access(target, os.W_OK, effective_ids=effective):
+        raise PermissionError(f"{path}: the file is not writable")
+    st = os.stat(target)
+    folder = os.path.dirname(target)
+    try:
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+    except PermissionError:  # the folder is not writable, the file is: no atomic write possible
+        return _write_in_place(target, data, original)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if hasattr(os, "chown"):
+            try:
+                os.chown(tmp, st.st_uid, st.st_gid)
+            except OSError:  # not allowed to give it away
+                pass
+            kept = os.stat(tmp)
+            if (kept.st_uid, kept.st_gid) != (st.st_uid, st.st_gid):  # the file would change hands
+                os.unlink(tmp)
+                return _write_in_place(target, data, original)
+        if not _copy_extended_attributes(target, tmp):  # an ACL or a label a new file would not carry
+            os.unlink(tmp)
+            return _write_in_place(target, data, original)
+        os.chmod(tmp, stat.S_IMODE(st.st_mode))  # after chown, which may clear setuid and setgid
+        try:
+            os.replace(tmp, target)
+        except PermissionError as error:
+            sticky = os.name != "nt" and error.errno == errno.EPERM and os.stat(folder).st_mode & stat.S_ISVTX
+            if not sticky:  # e.g. a file another program holds open on Windows: never written behind its back
+                raise
+            os.unlink(tmp)  # only the owner may replace a file in a sticky folder; the writer may write it
+            return _write_in_place(target, data, original)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    _fsync_folder(folder)
+
+
+def _copy_extended_attributes(source: str, target: str) -> bool:
+    """Give ``target`` exactly ``source``'s extended attributes (an inherited default ACL taken away), where
+    the system lists them; whether it could."""
+    if not hasattr(os, "listxattr"):
+        return True
+    try:
+        names = os.listxattr(source)
+        if any(n in ("security.ima", "security.evm") for n in names):  # a hash of the old content: the kernel
+            return False  # updates it on an in-place write, a copy would make the new file fail appraisal
+        for name in names:
+            os.setxattr(target, name, os.getxattr(source, name))
+        for name in set(os.listxattr(target)) - set(names):
+            os.removexattr(target, name)
+        return all(os.getxattr(target, n) == os.getxattr(source, n) for n in names)
+    except OSError as error:
+        import errno
+
+        unsupported = (errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP))
+        return error.errno in unsupported and not _listed(source)  # a file system without them, and none to keep
+
+
+def _listed(path: str) -> list:
+    try:
+        return os.listxattr(path)
+    except OSError:
+        return []
+
+
+def _write_in_place(target: str, data: bytes, original: bytes) -> None:
+    """Rewrite the file itself, unbuffered; if that fails or is interrupted, write ``original`` back and raise
+    (saying the file may be damaged when even that fails)."""
+    fd = os.open(target, os.O_WRONLY | getattr(os, "O_BINARY", 0))
+    try:
+        try:
+            _write_all(fd, data)
+        except BaseException as error:
+            try:
+                _write_all(fd, original)
+            except BaseException as again:
+                raise OSError(f"{target}: the write failed and the old text could not be put back: "
+                              f"the file may be damaged ({again})") from error
+            raise
+    finally:
+        os.close(fd)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """``data`` as the whole content of the open file ``fd``, flushed to disk."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if not written:  # a file system that stores nothing would loop for ever, the file half written
+            raise OSError(5, "the write stored nothing")
+        view = view[written:]
+    os.ftruncate(fd, len(data))
+    os.fsync(fd)
+
+
+def _fsync_folder(folder: str) -> None:
+    """Flush the folder's entry for a renamed file, where the system allows it (not on Windows)."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
