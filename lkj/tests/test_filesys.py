@@ -438,7 +438,7 @@ def test_attributes_that_cannot_be_copied_mean_an_in_place_write(tmp_path, monke
     assert sorted(os.listdir(tmp_path)) == ["f.txt"]
 
 
-@pytest.mark.parametrize("new", ["x", "y" * 20000])
+@pytest.mark.parametrize("new", ["xyz", "y" * 20000])
 @pytest.mark.parametrize("error", [OSError(27, "File too large"), KeyboardInterrupt()])
 def test_a_failed_in_place_write_puts_the_old_bytes_back(tmp_path, monkeypatch, new, error):
     import tempfile
@@ -450,7 +450,7 @@ def test_a_failed_in_place_write_puts_the_old_bytes_back(tmp_path, monkeypatch, 
     def half_then_fail(fd, data):
         calls.append(len(data))
         if len(calls) == 1:
-            return real(fd, bytes(data[: len(data) // 2]))  # a part of the new text reaches the file
+            return real(fd, bytes(data[: max(1, len(data) // 2)]))  # a part of the new text reaches the file
         if len(calls) == 2:
             raise error
         return real(fd, data)
@@ -519,3 +519,50 @@ def test_the_byte_order_mark_and_its_byte_order_are_kept(tmp_path, encoding, mar
     path.write_bytes(mark + "old text\r\n".encode(codec))
     replace_in_file(str(path), "old", "new", encoding=encoding)
     assert path.read_bytes() == mark + "new text\r\n".encode(codec)
+
+
+def test_a_write_that_stores_nothing_is_a_failure(tmp_path, monkeypatch):
+    import tempfile
+
+    f = _file(tmp_path, "abcdef")
+    monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError("folder")))
+    real, calls = os.write, []
+    monkeypatch.setattr(os, "write", lambda fd, data: calls.append(1) or (0 if len(calls) == 1 else real(fd, data)))
+    with pytest.raises(OSError, match="stored nothing"):
+        replace_in_file(f, "bcdef", "x")
+    assert open(f).read() == "abcdef"
+
+
+def test_a_restore_that_fails_too_says_the_file_may_be_damaged(tmp_path, monkeypatch):
+    import tempfile
+
+    f = _file(tmp_path, "abcdef")
+    monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError("folder")))
+
+    def full(fd, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "write", full)
+    with pytest.raises(OSError, match="may be damaged"):
+        replace_in_file(f, "bcdef", "x")
+
+
+@pytest.mark.skipif(not __import__("sys").platform.startswith("linux"), reason="RLIMIT_FSIZE and SIGXFSZ as on Linux")
+@pytest.mark.parametrize("size, longer", [(100, 2000), (4000, 2000), (20000, 9000)])  # under and over a buffer
+def test_an_in_place_write_cut_short_by_the_system_is_undone(tmp_path, monkeypatch, size, longer):
+    import resource
+    import signal
+    import tempfile
+
+    f = _file(tmp_path, "a" * size)
+    monkeypatch.setattr(tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError("folder")))
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    handler = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # a write past the limit fails, the process lives
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size + 100, limits[1]))
+    try:
+        with pytest.raises(OSError):
+            replace_in_file(f, "a" * size, "b" * (size + longer))  # longer than the limit allows
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        signal.signal(signal.SIGXFSZ, handler)
+    assert open(f).read() == "a" * size

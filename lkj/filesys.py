@@ -636,7 +636,10 @@ def _write_all(fd: int, data: bytes) -> None:
     os.lseek(fd, 0, os.SEEK_SET)
     view = memoryview(data)
     while view:
-        view = view[os.write(fd, view):]
+        written = os.write(fd, view)
+        if not written:  # a file system that stores nothing would loop for ever, the file half written
+            raise OSError(5, "the write stored nothing")
+        view = view[written:]
     os.ftruncate(fd, len(data))
     os.fsync(fd)
 
