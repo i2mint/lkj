@@ -361,27 +361,79 @@ def test_a_file_that_is_not_writable_is_refused(tmp_path):
     assert open(f).read() == "abc"
 
 
-def test_a_folder_that_refuses_the_rename_is_written_in_place(tmp_path, monkeypatch):
+@pytest.mark.skipif(os.name == "nt", reason="sticky folders are POSIX")
+def test_a_sticky_folder_that_refuses_the_rename_is_written_in_place(tmp_path, monkeypatch):
+    import errno
+
+    folder = tmp_path / "sticky"
+    folder.mkdir()
+    os.chmod(folder, 0o1777)
+    f = _file(folder, "abcdef")
+    inode = os.stat(f).st_ino
+
+    def refuse(src, dst):
+        raise PermissionError(errno.EPERM, "not the owner")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    replace_in_file(f, "bcdef", "x")  # shorter: the old tail must not stay
+    assert open(f).read() == "ax" and os.stat(f).st_ino == inode and sorted(os.listdir(folder)) == ["f.txt"]
+
+
+def test_any_other_refused_rename_raises_and_leaves_the_file(tmp_path, monkeypatch):
+    import errno
+
     f = _file(tmp_path, "abc")
 
     def refuse(src, dst):
-        raise PermissionError("sticky folder")
+        raise PermissionError(errno.EACCES, "held open by another program")
 
     monkeypatch.setattr(os, "replace", refuse)
-    replace_in_file(f, "b", "x")
-    assert open(f).read() == "axc" and sorted(os.listdir(tmp_path)) == ["f.txt"]
+    with pytest.raises(PermissionError):
+        replace_in_file(f, "b", "x")
+    assert open(f).read() == "abc" and sorted(os.listdir(tmp_path)) == ["f.txt"]
 
 
 @pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root")
-def test_setgid_is_dropped_when_the_group_cannot_be_kept(tmp_path, monkeypatch):
-    f = _file(tmp_path, "abc")
+def test_a_file_whose_owner_cannot_be_kept_is_written_in_place(tmp_path, monkeypatch):
+    f = _file(tmp_path, "abcdef")
     os.chown(f, 65534, 65534)
-    os.chmod(f, 0o2750)
+    os.chmod(f, 0o6750)
+    inode = os.stat(f).st_ino
 
     def refuse(*args):
         raise PermissionError("not yours to give")
 
     monkeypatch.setattr(os, "chown", refuse)
-    replace_in_file(f, "b", "x")
+    replace_in_file(f, "bcdef", "x")
     st = os.stat(f)
-    assert st.st_gid != 65534 and stat.S_IMODE(st.st_mode) == 0o750
+    assert (st.st_ino, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (inode, 65534, 65534, 0o6750)
+    assert open(f).read() == "ax" and sorted(os.listdir(tmp_path)) == ["f.txt"]
+
+
+def test_extended_attributes_are_kept_by_writing_in_place(tmp_path):
+    f = _file(tmp_path, "abcdef")
+    try:
+        os.setxattr(f, "user.origin", b"kept")
+    except (AttributeError, OSError):
+        pytest.skip("no user extended attributes here")
+    inode = os.stat(f).st_ino
+    replace_in_file(f, "bcdef", "x")
+    assert open(f).read() == "ax" and os.stat(f).st_ino == inode and os.getxattr(f, "user.origin") == b"kept"
+
+
+@pytest.mark.parametrize(
+    "encoding, mark, codec",
+    [
+        ("utf-16", b"\xfe\xff", "utf-16-be"),
+        ("utf-16", b"\xff\xfe", "utf-16-le"),
+        ("utf-32", b"\x00\x00\xfe\xff", "utf-32-be"),
+        ("utf-8-sig", b"", "utf-8"),
+        ("utf-8-sig", b"\xef\xbb\xbf", "utf-8"),
+        ("utf-8", b"\xef\xbb\xbf", "utf-8"),
+    ],
+)
+def test_the_byte_order_mark_and_its_byte_order_are_kept(tmp_path, encoding, mark, codec):
+    path = tmp_path / "f.txt"
+    path.write_bytes(mark + "old text\r\n".encode(codec))
+    replace_in_file(str(path), "old", "new", encoding=encoding)
+    assert path.read_bytes() == mark + "new text\r\n".encode(codec)
