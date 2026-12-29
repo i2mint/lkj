@@ -70,7 +70,7 @@ def wrapped_print(
         return print_func(
             line_prefix
             + textwrap.fill(
-                sep.join(map(str, items)),
+                sep.join(x if isinstance(x, str) else str(x) for x in items),
                 width=max_width,
                 subsequent_indent=line_prefix,
             )

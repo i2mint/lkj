@@ -63,3 +63,11 @@ def test_print_list_takes_items_of_any_type(style, max_width, expected):
         [1, 2.5, None], style=style, max_width=max_width, print_func=None
     )
     assert printed.strip() == expected
+
+
+def test_wrapped_items_that_are_text_stay_as_they_are():
+    class Shouted(str):
+        def __str__(self):
+            return self.upper()
+
+    assert print_list([Shouted("a"), 1], print_func=None).strip() == "a, 1"

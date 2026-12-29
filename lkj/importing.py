@@ -167,10 +167,12 @@ class NamespaceForwardingFinder(importlib.abc.MetaPathFinder):
     """
 
     def __init__(self, source_base, target_base):
-        self.source_base = source_base
-        self.target_base = target_base
+        self.source_base = source_base.rstrip(".")
+        self.target_base = target_base.rstrip(".")
 
     def find_spec(self, fullname, path, target=None):
+        if target is not None:  # a reload: the module stays what it is
+            return None
         if fullname == self.source_base or fullname.startswith(self.source_base + "."):
             return importlib.util.spec_from_loader(
                 fullname,

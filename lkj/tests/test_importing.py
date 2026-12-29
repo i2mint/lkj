@@ -63,6 +63,8 @@ def forwarded(tmp_path, monkeypatch):
         "fwd_old/__init__.py": "",
         "fwd_old/sub/__init__.py": "",
         "fwd_old/subway.py": "where = 'old'",
+        "fwd_old/own/__init__.py": "import lkj; "
+        "lkj.register_namespace_forwarding(__name__, 'fwd_new')",
         "fwd_new/__init__.py": "",
         "fwd_new/mod.py": "import builtins; builtins.fwd_runs.append(__name__)",
         "fwd_new/pkg/__init__.py": "",
@@ -89,7 +91,9 @@ def forwarded(tmp_path, monkeypatch):
 )
 def test_both_names_give_one_module_that_runs_once(forwarded, names):
     first, second = map(importlib.import_module, names)
-    assert first is second is sys.modules["fwd_old.sub.mod"] is sys.modules["fwd_new.mod"]
+    assert (
+        first is second is sys.modules["fwd_old.sub.mod"] is sys.modules["fwd_new.mod"]
+    )
     assert forwarded == ["fwd_new.mod"]
     assert first.__name__ == first.__spec__.name == "fwd_new.mod"
     assert importlib.reload(first) is first
@@ -113,3 +117,16 @@ def test_a_target_that_cannot_be_imported_leaves_nothing_behind(forwarded, name)
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module(f"fwd_old.sub.{name}")
     assert not {f"fwd_old.sub.{name}", f"fwd_new.{name}"} & set(sys.modules)
+
+
+def test_a_package_that_forwards_from_itself_can_be_reloaded(forwarded):
+    source = importlib.import_module("fwd_old.own")
+    assert importlib.reload(source) is source
+    assert source.__name__ == source.__spec__.name == "fwd_old.own"
+    assert importlib.import_module("fwd_old.own.mod").__name__ == "fwd_new.mod"
+
+
+def test_a_dot_at_the_end_of_a_namespace_changes_nothing():
+    finder = NamespaceForwardingFinder("fwd_src.", "json.")
+    spec = finder.find_spec("fwd_src.decoder", None)
+    assert importlib.util.module_from_spec(spec).__name__ == "json.decoder"
