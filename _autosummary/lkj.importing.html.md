@@ -68,24 +68,24 @@ The base namespace to forward the import to.
 * **Type:**
   [*str*](https://docs.python.org/3/builtins/stdtypes.html#str)
 
+The module is the target module itself, imported (once) under its own name: both
+names give the same object.
+
+#### create_module(spec)
+
+Import the target module, and give it as the module of `spec`.
+
+#### exec_module(module)
+
+Give the module, which has run already, its own `__spec__` back.
+
+The import system replaced it by the one of the forwarded name.
+
 #### load_module(fullname)
 
-Loads and returns the target module corresponding to the source module name.
+The target module, for who calls this directly: imports do not use it.
 
-#### load_module(fullname)
-
-Return the loaded module.
-
-The module must be added to sys.modules and have import-related
-attributes set properly.  The fullname is a str.
-
-ImportError is raised on failure.
-
-This method is deprecated in favor of loader.exec_module(). If
-exec_module() exists then it is used to provide a backwards-compatible
-functionality for this method.
-
-### lkj.importing.import_from_path(pkg_path=None, , rootdir='', insert_in_globals=False)
+### lkj.importing.import_from_path(pkg_path=None, `*`, rootdir='', insert_in_globals=False)
 
 Import a package from a specified path.
 
@@ -134,7 +134,7 @@ Imports and returns an object from a dot string path.
 True
 ```
 
-### lkj.importing.parent_dir_of_module(module_obj, , parent_levels=0)
+### lkj.importing.parent_dir_of_module(module_obj, `*`, parent_levels=0)
 
 Get the parent directory of a given module object.
 

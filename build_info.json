@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "built_at": "2026-12-12T21:04:41Z",
+  "built_at": "2026-12-29T19:26:53Z",
   "package": {
     "name": "lkj",
-    "version": "0.1.55",
+    "version": "0.1.56",
     "display_name": "lkj",
     "source": "pyproject.toml"
   },
   "git": {
     "available": true,
-    "commit": "35bda781d001def09793ba3078c9d0d5ee8e700d",
-    "short_commit": "35bda78",
+    "commit": "f6896662529e622260c778a1d350fa832c5b9469",
+    "short_commit": "f689666",
     "branch": "master",
     "tags": [],
     "dirty": false,
     "remote_url": "https://github.com/i2mint/lkj",
-    "commit_url": "https://github.com/i2mint/lkj/commit/35bda781d001def09793ba3078c9d0d5ee8e700d",
+    "commit_url": "https://github.com/i2mint/lkj/commit/f6896662529e622260c778a1d350fa832c5b9469",
     "error": null
   },
   "ci": {
     "provider": "github",
     "repository": "i2mint/lkj",
-    "sha": "35bda781d001def09793ba3078c9d0d5ee8e700d",
+    "sha": "f6896662529e622260c778a1d350fa832c5b9469",
     "sha_in_history": true,
     "ref": "refs/heads/master",
     "ref_name": "master",
-    "run_id": "49025953623",
-    "run_url": "https://github.com/i2mint/lkj/actions/runs/49025953623",
+    "run_id": "52596124418",
+    "run_url": "https://github.com/i2mint/lkj/actions/runs/52596124418",
     "server_url": "https://github.com"
   },
   "tools": {
-    "epythet": "0.2.26",
+    "epythet": "0.2.36",
     "sphinx": "9.1.1",
     "docutils": "0.22.4",
     "python": "3.12.16"
@@ -56,20 +56,20 @@
   },
   "site": {
     "modules_documented": 10,
-    "objects_documented": 84
+    "objects_documented": 86
   },
   "pypi": {
     "checked": true,
-    "latest": "0.1.56",
+    "latest": "0.1.57",
     "relation": "behind",
     "error": null
   },
-  "reproduce": "git clone https://github.com/i2mint/lkj && cd lkj\ngit checkout 35bda781d001def09793ba3078c9d0d5ee8e700d\npip install \"epythet==0.2.26\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
+  "reproduce": "git clone https://github.com/i2mint/lkj && cd lkj\ngit checkout f6896662529e622260c778a1d350fa832c5b9469\npip install \"epythet==0.2.36\"\nepythet quickstart . --ignore tests/ scrap/ examples/",
   "warnings": [],
   "alignment": {
     "aligned": false,
     "notes": [
-      "The documented version (0.1.55) is behind the latest release on PyPI (0.1.56): `pip install lkj` gives newer code than these docs describe."
+      "The documented version (0.1.56) is behind the latest release on PyPI (0.1.57): `pip install lkj` gives newer code than these docs describe."
     ]
   }
 }

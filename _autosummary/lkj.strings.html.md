@@ -47,7 +47,7 @@ These utilities are designed to make it easier to display, format, and manipulat
 | [`StringAppender`](#lkj.strings.StringAppender)([separator])                          | Helper class to collect strings instead of printing them directly.                                                                                                                     |
 | [`TrieNode`](#lkj.strings.TrieNode)()                                           | A node of the prefix tree used by `unique_affixes`: its `children`, visit `count` and `is_end` flag.                                                                                   |
 
-### *class* lkj.strings.FindReplaceTool(text, , line_mode=False, flags=0, show_line_numbers=True, context_size=2, highlight_char='^')
+### *class* lkj.strings.FindReplaceTool(text, `*`, line_mode=False, flags=0, show_line_numbers=True, context_size=2, highlight_char='^')
 
 Bases: [`object`](https://docs.python.org/3/builtins/functions.html#object)
 
@@ -287,7 +287,7 @@ Extract all unique field names from the templates in \_github_url_templates usin
 
 Return `x` unchanged.
 
-### lkj.strings.indent_lines(string, indent, , line_sep='\\n')
+### lkj.strings.indent_lines(string, indent, `*`, line_sep='\\n')
 
 Indent each line of a string.
 
@@ -600,7 +600,7 @@ Line6
 * **Return type:**
   [`str`](https://docs.python.org/3/builtins/stdtypes.html#str)
 
-### lkj.strings.truncate_string(s, , left_limit=15, right_limit=15, middle_marker='...')
+### lkj.strings.truncate_string(s, `*`, left_limit=15, right_limit=15, middle_marker='...')
 
 Truncate a string to a maximum length, inserting a marker in the middle.
 
@@ -638,7 +638,7 @@ create a partial function with the desired parameters:
 'su---us'
 ```
 
-### lkj.strings.truncate_string_with_marker(s, , left_limit=15, right_limit=15, middle_marker='...')
+### lkj.strings.truncate_string_with_marker(s, `*`, left_limit=15, right_limit=15, middle_marker='...')
 
 Truncate a string to a maximum length, inserting a marker in the middle.
 

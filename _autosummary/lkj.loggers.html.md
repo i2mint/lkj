@@ -290,3 +290,10 @@ This, for example, allows you to just return the string instead of printing it.
 >>> wrapped_print(items, sep, max_width=10, print_func=lambda x: x)
 'a - b - c\n- d - e -\nf - g - h\n- i - j'
 ```
+
+The items can be of any type:
+
+```pycon
+>>> wrapped_print([1, 2.5, None])
+1, 2.5, None
+```

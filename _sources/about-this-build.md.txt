@@ -5,19 +5,19 @@ orphan: true
 
 # About this build
 
-This documentation was built on **2026-12-12 21:04 UTC** from commit <a href="https://github.com/i2mint/lkj/commit/35bda781d001def09793ba3078c9d0d5ee8e700d"><code>35bda78</code></a> on branch <code>master</code>, for **lkj 0.1.55** (from <code>pyproject.toml</code>).
+This documentation was built on **2026-12-29 19:26 UTC** from commit <a href="https://github.com/i2mint/lkj/commit/f6896662529e622260c778a1d350fa832c5b9469"><code>f689666</code></a> on branch <code>master</code>, for **lkj 0.1.56** (from <code>pyproject.toml</code>).
 
 :::{warning}
 The documentation and the package may be misaligned:
 
-- The documented version (0.1.55) is behind the latest release on PyPI (0.1.56): `pip install lkj` gives newer code than these docs describe.
+- The documented version (0.1.56) is behind the latest release on PyPI (0.1.57): `pip install lkj` gives newer code than these docs describe.
 :::
 
 ## Source
 
 | | |
 |---|---|
-| Commit | <a href="https://github.com/i2mint/lkj/commit/35bda781d001def09793ba3078c9d0d5ee8e700d"><code>35bda781d001def09793ba3078c9d0d5ee8e700d</code></a> |
+| Commit | <a href="https://github.com/i2mint/lkj/commit/f6896662529e622260c778a1d350fa832c5b9469"><code>f6896662529e622260c778a1d350fa832c5b9469</code></a> |
 | Branch | <code>master</code> |
 | Tags at this commit | none |
 | Working tree | clean |
@@ -28,15 +28,15 @@ The documentation and the package may be misaligned:
 | | |
 |---|---|
 | Repository | <code>i2mint/lkj</code> |
-| Run | <a href="https://github.com/i2mint/lkj/actions/runs/49025953623">49025953623</a> |
+| Run | <a href="https://github.com/i2mint/lkj/actions/runs/52596124418">52596124418</a> |
 | Ref | <code>refs/heads/master</code> |
-| Event commit | <code>35bda781d001def09793ba3078c9d0d5ee8e700d</code> (in the history of the built commit) |
+| Event commit | <code>f6896662529e622260c778a1d350fa832c5b9469</code> (in the history of the built commit) |
 
 ## Tools
 
 | | |
 |---|---|
-| epythet | 0.2.26 |
+| epythet | 0.2.36 |
 | Sphinx | 9.1.1 |
 | docutils | 0.22.4 |
 | Python | 3.12.16 |
@@ -55,14 +55,14 @@ The documentation and the package may be misaligned:
 
 ## Package on PyPI
 
-Latest release: <a href="https://pypi.org/project/lkj/0.1.56/">0.1.56</a>, newer than the documented version (0.1.55).
+Latest release: <a href="https://pypi.org/project/lkj/0.1.57/">0.1.57</a>, newer than the documented version (0.1.56).
 
 ## Reproduce
 
 ```bash
 git clone https://github.com/i2mint/lkj && cd lkj
-git checkout 35bda781d001def09793ba3078c9d0d5ee8e700d
-pip install "epythet==0.2.26"
+git checkout f6896662529e622260c778a1d350fa832c5b9469
+pip install "epythet==0.2.36"
 epythet quickstart . --ignore tests/ scrap/ examples/
 ```
 

@@ -8,7 +8,7 @@ Tools for chunking (segumentation, batching, slicing, etc.)
 |--------------------------------------------------------------------------------------------------|--------------------------------------------------------------------|
 | [`chunker`](#lkj.chunking.chunker)(a, chk_size, \*[, include_tail])        | Chunks an iterable into non-overlapping chunks of size `chk_size`. |
 
-### lkj.chunking.chunk_iterable(iterable, chk_size, , chunk_type=None)
+### lkj.chunking.chunk_iterable(iterable, chk_size, `*`, chunk_type=None)
 
 Divide an iterable into chunks/batches of a specific size.
 
@@ -50,7 +50,7 @@ Thought note that you always can control the type of the chunks with the
 [{'x': 1}, {'y': 2}, {'z': 3}]
 ```
 
-### lkj.chunking.chunker(a, chk_size, , include_tail=True)
+### lkj.chunking.chunker(a, chk_size, `*`, include_tail=True)
 
 Chunks an iterable into non-overlapping chunks of size `chk_size`.
 

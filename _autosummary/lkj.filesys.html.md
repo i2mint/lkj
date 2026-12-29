@@ -23,7 +23,7 @@ Function that does nothing.
 * **Return type:**
   [`None`](https://docs.python.org/3/builtins/constants.html#None)
 
-### lkj.filesys.enable_sourcing_from_file(func=None, , write_output=False)
+### lkj.filesys.enable_sourcing_from_file(func=None, `*`, write_output=False)
 
 Decorator for functions enables the decorated function to source from a file.
 
@@ -127,11 +127,11 @@ Get a watermarked directory.
 
 Check if a directory has a watermark.
 
-### lkj.filesys.rename_file(file, renamer_function, , dry_run=True, verbose=True)
+### lkj.filesys.rename_file(file, renamer_function, `*`, dry_run=True, verbose=True)
 
 This function takes a list of files and renames them using the provided renamer function.
 
-### lkj.filesys.replace_in_file(path, old, new, , count=1, encoding='utf-8', dry_run=False)
+### lkj.filesys.replace_in_file(path, old, new, `*`, count=1, encoding='utf-8', dry_run=False)
 
 Replace `old` by `new` in the text file at `path`, only if `old` occurs exactly `count`
 times (`count=None`: any number of times, at least once), and say what was done in one line.

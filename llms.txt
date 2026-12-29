@@ -2,11 +2,10 @@
 
 > A dump of homeless useful utils
 
-
 ## Pages
 
 - [lkj](index.html.md): Lightweight Kit Jumpstart: small, pure-Python utilities for strings, dicts, iterables, logging, impo...
-- [API reference](api.html.md): | &#96;lkj&#96;   | Lightweight Kit Jumpstart   |
+- [API reference](api.html.md): | lkj | Lightweight Kit Jumpstart |
 - [lkj](_autosummary/lkj.html.md): Lightweight Kit Jumpstart
 - [lkj.chunking](_autosummary/lkj.chunking.html.md): Tools for chunking (segumentation, batching, slicing, etc.)
 - [lkj.dicts](_autosummary/lkj.dicts.html.md): Tools for working with dictionaries (and other Mappings).
@@ -17,7 +16,7 @@
 - [lkj.loggers](_autosummary/lkj.loggers.html.md): Utils for logging.
 - [lkj.misc](_autosummary/lkj.misc.html.md): Miscellaneous tools.
 - [lkj.strings](_autosummary/lkj.strings.html.md): String Utilities Module
-- [About this build](about-this-build.html.md): This documentation was built on &#42;&#42;2026-12-12 21:04 UTC&#42;&#42; from commit &lt;a href="https://github.com/i2m...
+- [About this build](about-this-build.html.md): This documentation was built on 2026-12-29 19:26 UTC from commit f689666 on branch master, for lkj 0...
 
 ## Optional
 
