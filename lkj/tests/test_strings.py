@@ -2,7 +2,9 @@ import io
 import sys
 import re
 
-from lkj.strings import FindReplaceTool
+import pytest
+
+from lkj.strings import FindReplaceTool, print_list
 
 
 def capture_print(func, *args, **kwargs):
@@ -46,3 +48,18 @@ def test_find_and_print_matches_highlight_under_match():
     assert "some other line" in "\n".join(
         lines[match0_idx + 2 :]
     ), "Following context not printed after highlight"
+
+
+@pytest.mark.parametrize(
+    "style, max_width, expected",
+    [
+        ("wrapped", 80, "1, 2.5, None"),
+        ("wrapped", 8, "1, 2.5,\nNone"),
+        ("compact", 8, "1, 2.5,\nNone"),
+    ],
+)
+def test_print_list_takes_items_of_any_type(style, max_width, expected):
+    printed = print_list(
+        [1, 2.5, None], style=style, max_width=max_width, print_func=None
+    )
+    assert printed.strip() == expected

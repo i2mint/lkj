@@ -1,5 +1,6 @@
 """Tests for ``lkj.importing``: ``import_object`` and namespace forwarding."""
 
+import importlib
 import sys
 
 import pytest
@@ -53,3 +54,62 @@ def test_register_namespace_forwarding_inserts_finder_first():
         assert (first.source_base, first.target_base) == ("fwd_ns_src", "json")
     finally:
         sys.meta_path[:] = before
+
+
+@pytest.fixture
+def forwarded(tmp_path, monkeypatch):
+    """Forward ``fwd_old.sub`` to ``fwd_new``, a package that counts its runs."""
+    files = {
+        "fwd_old/__init__.py": "",
+        "fwd_old/sub/__init__.py": "",
+        "fwd_old/subway.py": "where = 'old'",
+        "fwd_new/__init__.py": "",
+        "fwd_new/mod.py": "import builtins; builtins.fwd_runs.append(__name__)",
+        "fwd_new/pkg/__init__.py": "",
+        "fwd_new/pkg/fwd_old.py": "",
+        "fwd_new/pkg/late.py": "def pkg():\n    from . import fwd_old\n    return fwd_old",
+        "fwd_new/broken.py": "import fwd_no_such_module",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
+    runs = []
+    monkeypatch.setattr("builtins.fwd_runs", runs, raising=False)
+    register_namespace_forwarding("fwd_old.sub", "fwd_new")
+    yield runs
+    for name in [m for m in sys.modules if m.split(".")[0] in ("fwd_old", "fwd_new")]:
+        del sys.modules[name]
+
+
+@pytest.mark.parametrize(
+    "names", [["fwd_old.sub.mod", "fwd_new.mod"], ["fwd_new.mod", "fwd_old.sub.mod"]]
+)
+def test_both_names_give_one_module_that_runs_once(forwarded, names):
+    first, second = map(importlib.import_module, names)
+    assert first is second is sys.modules["fwd_old.sub.mod"] is sys.modules["fwd_new.mod"]
+    assert forwarded == ["fwd_new.mod"]
+    assert first.__name__ == first.__spec__.name == "fwd_new.mod"
+    assert importlib.reload(first) is first
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_forwarded_package_and_its_modules_keep_their_own_names(forwarded):
+    late = importlib.import_module("fwd_old.sub.pkg.late")
+    inner = late.pkg()
+    assert late.__package__ == late.__spec__.parent == "fwd_new.pkg"
+    assert importlib.import_module("fwd_old.sub.pkg.fwd_old") is inner
+    assert inner.__name__ == "fwd_new.pkg.fwd_old"
+
+
+def test_only_whole_name_parts_are_forwarded(forwarded):
+    assert importlib.import_module("fwd_old.subway").where == "old"
+
+
+@pytest.mark.parametrize("name", ["nope", "broken"])
+def test_a_target_that_cannot_be_imported_leaves_nothing_behind(forwarded, name):
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(f"fwd_old.sub.{name}")
+    assert not {f"fwd_old.sub.{name}", f"fwd_new.{name}"} & set(sys.modules)
