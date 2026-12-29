@@ -105,6 +105,7 @@ def import_object(dot_path: str):
 
 
 import sys
+import importlib
 import importlib.util
 import importlib.abc
 
@@ -118,9 +119,8 @@ class NamespaceForwardingLoader(importlib.abc.Loader):
         source_base (str): The base namespace to detect and forward from.
         target_base (str): The base namespace to forward the import to.
 
-    Methods:
-        load_module(fullname):
-            Loads and returns the target module corresponding to the source module name.
+    The module is the target module itself, imported (once) under its own name: both
+    names give the same object.
     """
 
     def __init__(self, fullname, source_base, target_base):
@@ -128,22 +128,27 @@ class NamespaceForwardingLoader(importlib.abc.Loader):
         self.source_base = source_base
         self.target_base = target_base
 
+    def _import_target(self, fullname):
+        return importlib.import_module(
+            self.target_base + fullname[len(self.source_base) :]
+        )
+
+    def create_module(self, spec):
+        """Import the target module, and give it as the module of ``spec``."""
+        module = self._import_target(spec.name)
+        self._target_spec = getattr(module, "__spec__", None)
+        return module
+
+    def exec_module(self, module):
+        """Give the module, which has run already, its own ``__spec__`` back.
+
+        The import system replaced it by the one of the forwarded name.
+        """
+        module.__spec__ = self._target_spec
+
     def load_module(self, fullname):
-        target_name = fullname.replace(self.source_base, self.target_base)
-
-        # If the target module is already loaded, return it
-        if target_name in sys.modules:
-            return sys.modules[target_name]
-
-        # Find the spec of the target module
-        spec = importlib.util.find_spec(target_name)
-        if spec is None:
-            raise ImportError(f"No module named '{target_name}'")
-
-        # Create and load the target module
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[fullname] = module
+        """The target module, for who calls this directly: imports do not use it."""
+        module = sys.modules[fullname] = self._import_target(fullname)
         return module
 
 
@@ -162,11 +167,13 @@ class NamespaceForwardingFinder(importlib.abc.MetaPathFinder):
     """
 
     def __init__(self, source_base, target_base):
-        self.source_base = source_base
-        self.target_base = target_base
+        self.source_base = source_base.rstrip(".")
+        self.target_base = target_base.rstrip(".")
 
     def find_spec(self, fullname, path, target=None):
-        if fullname.startswith(self.source_base):
+        if target is not None:  # a reload: the module stays what it is
+            return None
+        if fullname == self.source_base or fullname.startswith(self.source_base + "."):
             return importlib.util.spec_from_loader(
                 fullname,
                 NamespaceForwardingLoader(fullname, self.source_base, self.target_base),

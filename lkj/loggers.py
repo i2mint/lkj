@@ -53,6 +53,11 @@ def wrapped_print(
     >>> wrapped_print(items, sep, max_width=10, print_func=lambda x: x)
     'a - b - c\n- d - e -\nf - g - h\n- i - j'
 
+    The items can be of any type:
+
+    >>> wrapped_print([1, 2.5, None])
+    1, 2.5, None
+
     """
 
     if isinstance(items, str):
@@ -65,7 +70,9 @@ def wrapped_print(
         return print_func(
             line_prefix
             + textwrap.fill(
-                sep.join(items), width=max_width, subsequent_indent=line_prefix
+                sep.join(x if isinstance(x, str) else str(x) for x in items),
+                width=max_width,
+                subsequent_indent=line_prefix,
             )
         )
 
